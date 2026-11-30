@@ -1,0 +1,27 @@
+{
+  "$comment": "Shared amortisation test vectors (calculation-spec §7). Every engine (SQL, TypeScript, Kotlin, Swift) must reproduce every row. `expected` holds hand-derived values; cases without `expected` are checked by cross-engine agreement (testing/cross-engine/amortization-parity.mjs).",
+  "cases": [
+    { "id": "pkr-personal-12m", "principal": "120000", "rate": "12", "months": 12, "firstDue": "2026-02-28", "places": 2, "method": "reducing_balance",
+      "expected": { "installment": "10661.85", "firstInterest": "1200.00", "firstPrincipal": "9461.85", "sumPrincipal": "120000.00", "lastDue": "2027-01-28" },
+      "derivation": "EMI = 120000·0.01·1.01^12/(1.01^12−1) = 10661.854… → 10661.85" },
+    { "id": "flat-60k-10pct", "principal": "60000", "rate": "10", "months": 12, "firstDue": "2026-01-15", "places": 2, "method": "flat",
+      "expected": { "installment": "5500.00", "sumInterest": "6000.00", "sumPrincipal": "60000.00" },
+      "derivation": "markup = 60000·10·12/1200 = 6000; 6000/12 = 500; 60000/12 = 5000" },
+    { "id": "flat-residue", "principal": "100000", "rate": "7.5", "months": 7, "firstDue": "2026-01-15", "places": 2, "method": "flat",
+      "expected": { "firstPrincipal": "14285.71", "lastPrincipal": "14285.74", "sumInterest": "4375.00" },
+      "derivation": "100000/7 = 14285.714… → 14285.71 ×6, last = 100000 − 85714.26" },
+    { "id": "zero-rate-emi", "principal": "250000", "rate": "0", "months": 6, "firstDue": "2026-03-31", "places": 0, "method": "reducing_balance",
+      "expected": { "installment": "41667", "sumPrincipal": "250000", "lastPrincipal": "41665" },
+      "derivation": "250000/6 = 41666.67 → 41667 (0 dp); last = 250000 − 5·41667" },
+    { "id": "month-end-anchor", "principal": "50000", "rate": "18", "months": 4, "firstDue": "2026-01-31", "places": 2, "method": "reducing_balance",
+      "expected": { "dueDates": ["2026-01-31", "2026-02-28", "2026-03-31", "2026-04-30"] } },
+    { "id": "jpy-zero-dp", "principal": "100000", "rate": "15", "months": 3, "firstDue": "2026-05-10", "places": 0, "method": "reducing_balance" },
+    { "id": "kwd-three-dp", "principal": "2500.500", "rate": "6.25", "months": 24, "firstDue": "2026-06-01", "places": 3, "method": "reducing_balance" },
+    { "id": "four-dp-rate", "principal": "1500000", "rate": "17.4567", "months": 36, "firstDue": "2026-02-01", "places": 2, "method": "reducing_balance" },
+    { "id": "mortgage-20y", "principal": "5000000", "rate": "15", "months": 240, "firstDue": "2026-02-05", "places": 2, "method": "reducing_balance" },
+    { "id": "mortgage-30y-usd", "principal": "350000", "rate": "6.875", "months": 360, "firstDue": "2026-02-01", "places": 2, "method": "reducing_balance" },
+    { "id": "tiny-principal", "principal": "1.00", "rate": "36", "months": 12, "firstDue": "2026-01-01", "places": 2, "method": "reducing_balance" },
+    { "id": "card-emi-flat-pkr", "principal": "89999", "rate": "24", "months": 6, "firstDue": "2026-12-20", "places": 2, "method": "flat" },
+    { "id": "single-month-leap-day", "principal": "10000", "rate": "30", "months": 1, "firstDue": "2028-02-29", "places": 2, "method": "reducing_balance" }
+  ]
+}

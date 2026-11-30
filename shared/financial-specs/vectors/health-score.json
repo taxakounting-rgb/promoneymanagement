@@ -1,0 +1,41 @@
+{
+  "$comment": "Hand-derived Financial Health Score vectors (calculation-spec §9). Every platform implementation must reproduce score, grade and component points exactly.",
+  "cases": [
+    {
+      "id": "healthy-household",
+      "inputs": { "avgMonthlyIncome": "100000", "avgMonthlyNetExpenses": "80000", "avgMonthlyDebtPayments": "15000",
+                  "budgetsEvaluated": 5, "budgetsWithinLimit": 4, "emergencyFundBalance": "400000", "emergencyFundTargetMonths": "6",
+                  "cardOutstandingTotal": "60000", "cardLimitTotal": "200000", "billsDue6m": 12, "billsPaidOnTime6m": 11 },
+      "expected": { "score": 90, "grade": "excellent", "availablePoints": 100,
+                    "points": { "savings_rate": "25.0", "budget_adherence": "16.0", "debt_to_income": "17.5",
+                                "emergency_fund": "12.5", "credit_utilization": "10.0", "bill_consistency": "9.2" } },
+      "derivation": "savings 20%→25; 4/5·20=16; dti 15%→20·(0.5−0.15)/0.4=17.5; 5 of 6 months→12.5; util 30%→10; 11/12·10=9.1667; total 90.1667→90"
+    },
+    {
+      "id": "overspending-no-cards",
+      "inputs": { "avgMonthlyIncome": "50000", "avgMonthlyNetExpenses": "55000", "avgMonthlyDebtPayments": "0",
+                  "budgetsEvaluated": 0, "budgetsWithinLimit": 0, "emergencyFundBalance": "0", "emergencyFundTargetMonths": "6",
+                  "cardOutstandingTotal": "0", "cardLimitTotal": "0", "billsDue6m": 0, "billsPaidOnTime6m": 0 },
+      "expected": { "score": 33, "grade": "needs_attention", "availablePoints": 60,
+                    "points": { "savings_rate": "0.0", "budget_adherence": null, "debt_to_income": "20.0",
+                                "emergency_fund": "0.0", "credit_utilization": null, "bill_consistency": null } },
+      "derivation": "earned 20 of available 60 → 33.33 → 33"
+    },
+    {
+      "id": "insufficient-data",
+      "inputs": { "avgMonthlyIncome": "0", "avgMonthlyNetExpenses": "0", "avgMonthlyDebtPayments": "0",
+                  "budgetsEvaluated": 0, "budgetsWithinLimit": 0, "emergencyFundBalance": "0", "emergencyFundTargetMonths": "6",
+                  "cardOutstandingTotal": "0", "cardLimitTotal": "0", "billsDue6m": 0, "billsPaidOnTime6m": 0 },
+      "expected": { "score": null, "grade": null, "availablePoints": 0 },
+      "derivation": "fewer than 50 points measurable → no score"
+    },
+    {
+      "id": "half-even-tie",
+      "inputs": { "avgMonthlyIncome": "100000", "avgMonthlyNetExpenses": "90000", "avgMonthlyDebtPayments": "10000",
+                  "budgetsEvaluated": 5, "budgetsWithinLimit": 5, "emergencyFundBalance": "0", "emergencyFundTargetMonths": "6",
+                  "cardOutstandingTotal": "90000", "cardLimitTotal": "100000", "billsDue6m": 10, "billsPaidOnTime6m": 10 },
+      "expected": { "score": 62, "grade": "good", "availablePoints": 100 },
+      "derivation": "12.5 + 20 + 20 + 0 + 0 + 10 = 62.5 → half-even → 62"
+    }
+  ]
+}

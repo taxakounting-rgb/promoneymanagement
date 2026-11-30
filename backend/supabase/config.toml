@@ -1,0 +1,50 @@
+# Supabase CLI configuration (local stack: `supabase start --workdir backend`).
+# NOT yet exercised in this environment (no Docker). Values mirror docs/security/auth-design.md.
+project_id = "promoney"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public"]            # `private` is intentionally NOT exposed
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 17              # must match the hosted projects
+
+[db.seed]
+enabled = true
+sql_paths = ["./seed/*.sql"]
+
+[storage]
+enabled = true
+file_size_limit = "25MiB"
+
+[auth]
+enabled = true
+site_url = "http://localhost:3000"
+additional_redirect_urls = ["http://localhost:3000/auth/callback", "promoney://auth/callback"]
+jwt_expiry = 3600
+enable_refresh_token_rotation = true
+refresh_token_reuse_interval = 10
+enable_signup = true
+minimum_password_length = 10
+
+[auth.email]
+enable_signup = true
+enable_confirmations = true
+secure_password_change = true
+
+[auth.sms]
+enable_signup = false           # enable once an SMS provider is configured
+
+[auth.external.google]
+enabled = false
+client_id = "env(SUPABASE_AUTH_GOOGLE_CLIENT_ID)"
+secret = "env(SUPABASE_AUTH_GOOGLE_SECRET)"
+
+[auth.external.apple]
+enabled = false
+client_id = "env(SUPABASE_AUTH_APPLE_CLIENT_ID)"
+secret = "env(SUPABASE_AUTH_APPLE_SECRET)"

@@ -1,0 +1,727 @@
+openapi: 3.1.0
+info:
+  title: ProMoney Management API
+  version: 1.0.0-phase1
+  summary: Shared backend contract for the ProMoney web, Android and iOS clients.
+  description: |
+    Three surfaces, one Supabase project per environment:
+
+    1. **PostgREST (`/rest/v1`)** — CRUD on user-data tables, protected by Row Level Security.
+       Conventions are described once under `x-postgrest-conventions` rather than per table.
+    2. **RPC (`/rest/v1/rpc/*`)** — compound financial operations that must be atomic
+       (transfers, debt payments) plus sync and reporting. Implemented in
+       `backend/supabase/migrations/*finance_engine.sql` and covered by pgTAP tests.
+    3. **Edge Functions (`/functions/v1/v1/*`)** — anything that needs secrets, third-party
+       services or server-side rendering. Versioned in the path (`/v1/...`).
+       **Status: specified, not yet implemented (Phase 1 contract only).**
+
+    All requests are authenticated with the Supabase session JWT (`Authorization: Bearer`) plus
+    the project's anon key (`apikey`). The service-role key is never used by any client.
+
+    **Money on the wire is always a decimal STRING** (e.g. `"12345.67"`), never a JSON number.
+    PostgREST returns NUMERIC columns as JSON numbers, so clients MUST parse the raw response text
+    with an arbitrary-precision parser (never `JSON.parse` into IEEE-754 doubles) — see `x-money-encoding`.
+  contact:
+    name: ProMoney engineering
+servers:
+  - url: https://{project}.supabase.co
+    variables:
+      project:
+        default: promoney-dev
+        enum: [promoney-dev, promoney-staging, promoney-prod]
+security:
+  - supabaseJwt: []
+    apiKey: []
+
+x-money-encoding: |
+  Monetary values are NUMERIC(19,4) in PostgreSQL. Clients must never deserialize them into
+  binary floating point. Web: parse response text with a lossless JSON parser (e.g. `json-bigint`
+  style reviver) into the shared `Dec` type. Android: kotlinx.serialization with a BigDecimal
+  serializer over JsonPrimitive content. iOS: decode via `Decimal(string:)` from the raw token.
+  Requests send amounts as strings; PostgreSQL casts them exactly.
+
+x-postgrest-conventions:
+  tables: |
+    Every user-data table (see docs/database/erd.md) is exposed at /rest/v1/{table}.
+    - Create: POST with client-generated `id` (UUID v4) and header
+      `Prefer: return=representation,resolution=ignore-duplicates` → replays are no-ops.
+    - Update: PATCH /rest/v1/{table}?id=eq.{id} with body including the `version` the client edited.
+      Stale version → HTTP 409 with code PM409 `version_conflict` (see offline-sync-design §5).
+    - Delete: there is NO DELETE. Soft-delete with PATCH {deleted_at: now, version}.
+    - Read: GET with PostgREST filters; clients add `deleted_at=is.null` for live rows.
+    - Ownership: `user_id` defaults to the caller; RLS rejects any other value.
+  compound_rows: |
+    Rows that belong to compound operations (transfer legs, debt-payment legs, transfers,
+    debt_payments) cannot be written through table endpoints (PM403 use_compound_operation_api).
+  server_managed_tables: |
+    Read-only for clients: audit_logs, sync_changes, sync_queue, credit_card_transactions,
+    budget_history, subscription_price_history, exchange_rates, currencies, app_config,
+    user_sessions, webhook_deliveries. ai_insights / notification_log allow only feedback/read flags.
+
+paths:
+  /rest/v1/rpc/create_transfer:
+    post:
+      tags: [ledger]
+      summary: Transfer between own accounts (also credit-card bill payment)
+      description: |
+        Creates the transfer and its two ledger legs atomically. `purpose: card_payment` must target
+        a credit-card account; it reduces bank balance and card outstanding and creates **no expense**.
+        Idempotent on `p_id`.
+      operationId: createTransfer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateTransferRequest' }
+      responses:
+        '200':
+          description: Created or replayed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreateTransferResponse' }
+        default: { $ref: '#/components/responses/Error' }
+  /rest/v1/rpc/delete_transfer:
+    post:
+      tags: [ledger]
+      summary: Soft-delete a transfer and both legs
+      operationId: deleteTransfer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [p_id, p_version]
+              properties:
+                p_id: { type: string, format: uuid }
+                p_version: { type: integer, minimum: 1 }
+      responses:
+        '204': { description: Deleted }
+        default: { $ref: '#/components/responses/Error' }
+  /rest/v1/rpc/record_debt_payment:
+    post:
+      tags: [debts]
+      summary: Record a repayment (borrowed) or collection (lent)
+      description: |
+        Allocates interest-first (default) or principal-first, or uses explicit portions.
+        Principal moves as a debt leg (never income/expense); interest and charges post as
+        expense (borrowed) or income (lent). Idempotent on `p_payment_id`.
+      operationId: recordDebtPayment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecordDebtPaymentRequest' }
+      responses:
+        '200':
+          description: Recorded or replayed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordDebtPaymentResponse' }
+        default: { $ref: '#/components/responses/Error' }
+  /rest/v1/rpc/generate_debt_schedule:
+    post:
+      tags: [debts]
+      summary: (Re)generate an installment schedule for a reducing-balance or flat debt
+      operationId: generateDebtSchedule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [p_debt_id], properties: { p_debt_id: { type: string, format: uuid } } }
+      responses:
+        '200': { description: Number of installments, content: { application/json: { schema: { type: integer } } } }
+        default: { $ref: '#/components/responses/Error' }
+  /rest/v1/rpc/cash_flow_summary:
+    post:
+      tags: [reports]
+      summary: Income, expenses, refunds and net cash flow per account currency
+      operationId: cashFlowSummary
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [p_from, p_to]
+              properties:
+                p_from: { type: string, format: date }
+                p_to: { type: string, format: date }
+      responses:
+        '200':
+          description: One row per currency
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/CashFlowRow' } }
+        default: { $ref: '#/components/responses/Error' }
+  /rest/v1/rpc/net_worth:
+    post:
+      tags: [reports]
+      summary: Net worth in a reporting currency using historical rates
+      operationId: netWorth
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [p_currency]
+              properties:
+                p_currency: { $ref: '#/components/schemas/CurrencyCode' }
+                p_as_of: { type: string, format: date }
+      responses:
+        '200':
+          description: Single row
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/NetWorth' } }
+        default: { $ref: '#/components/responses/Error' }
+  /rest/v1/rpc/fx_rate:
+    post:
+      tags: [currency]
+      summary: Historical conversion rate (direct, inverse or via USD) with staleness flag
+      operationId: fxRate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [p_from, p_to]
+              properties:
+                p_from: { $ref: '#/components/schemas/CurrencyCode' }
+                p_to: { $ref: '#/components/schemas/CurrencyCode' }
+                p_on: { type: string, format: date }
+                p_max_age_days: { type: integer, default: 3 }
+      responses:
+        '200':
+          description: Zero rows when no rate is known (caller must not guess)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    rate: { $ref: '#/components/schemas/Decimal' }
+                    rate_date: { type: string, format: date }
+                    is_stale: { type: boolean }
+  /rest/v1/rpc/sync_pull:
+    post:
+      tags: [sync]
+      summary: Pull changes after a cursor for one scope (own user or a household)
+      operationId: syncPull
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                p_cursor: { type: integer, format: int64, default: 0 }
+                p_limit: { type: integer, minimum: 1, maximum: 1000, default: 500 }
+                p_scope: { type: string, format: uuid, description: 'Household id; omit for the caller''s own scope' }
+      responses:
+        '200':
+          description: Changes ordered by commit sequence
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SyncPullResponse' }
+        default: { $ref: '#/components/responses/Error' }
+  /rest/v1/rpc/create_household_invitation:
+    post:
+      tags: [households]
+      summary: Admin creates an invitation; returns the plaintext token once (only its hash is stored)
+      description: Called by the `v1/household-invite` Edge Function, which emails the link.
+      operationId: createHouseholdInvitation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [p_household_id, p_email]
+              properties:
+                p_household_id: { type: string, format: uuid }
+                p_email: { type: string, format: email }
+                p_role: { type: string, enum: [admin, member, viewer], default: member }
+      responses:
+        '200': { description: Token, content: { application/json: { schema: { type: string } } } }
+        default: { $ref: '#/components/responses/Error' }
+  /rest/v1/rpc/accept_household_invitation:
+    post:
+      tags: [households]
+      summary: Accept an invitation addressed to the caller's verified email
+      operationId: acceptHouseholdInvitation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [p_token], properties: { p_token: { type: string } } }
+      responses:
+        '200': { description: Household id, content: { application/json: { schema: { type: string, format: uuid } } } }
+        default: { $ref: '#/components/responses/Error' }
+  /rest/v1/rpc/request_account_deletion:
+    post:
+      tags: [privacy]
+      summary: Schedule account erasure in 30 days (recoverable until then)
+      operationId: requestAccountDeletion
+      responses:
+        '200': { description: Scheduled erasure time, content: { application/json: { schema: { type: string, format: date-time } } } }
+        default: { $ref: '#/components/responses/Error' }
+  /rest/v1/rpc/cancel_account_deletion:
+    post:
+      tags: [privacy]
+      summary: Cancel a pending account deletion
+      operationId: cancelAccountDeletion
+      responses:
+        '204': { description: Cancelled }
+        default: { $ref: '#/components/responses/Error' }
+
+  # ---------------- Edge Functions (contract only; Phase 2+) ----------------
+  /functions/v1/v1/devices/register:
+    post:
+      tags: [devices]
+      summary: Register/refresh this installation and its push token
+      description: Called on every app open (push tokens rotate). Reassigns a token that moved between accounts.
+      operationId: registerDevice
+      x-status: planned
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeviceRegistration' }
+      responses:
+        '200': { description: Registered }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+  /functions/v1/v1/sessions:
+    get:
+      tags: [security]
+      summary: List active sessions with device details
+      operationId: listSessions
+      x-status: planned
+      responses:
+        '200':
+          description: Sessions
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Session' } }
+        default: { $ref: '#/components/responses/Error' }
+  /functions/v1/v1/sessions/{sessionId}/revoke:
+    post:
+      tags: [security]
+      summary: Revoke one session (refresh token invalidated; device marked revoked)
+      operationId: revokeSession
+      x-status: planned
+      parameters:
+        - { name: sessionId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Revoked }
+        default: { $ref: '#/components/responses/Error' }
+  /functions/v1/v1/sessions/revoke-all:
+    post:
+      tags: [security]
+      summary: Log out everywhere (optionally keep the current session)
+      operationId: revokeAllSessions
+      x-status: planned
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { keep_current: { type: boolean, default: true } } }
+      responses:
+        '204': { description: Revoked }
+        default: { $ref: '#/components/responses/Error' }
+  /functions/v1/v1/security/pin-lockout:
+    post:
+      tags: [security]
+      summary: Device reports a PIN lockout event (5 → 30 s lock; 10 → local wipe + session revoke)
+      operationId: reportPinLockout
+      x-status: planned
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device_id, level]
+              properties:
+                device_id: { type: string, format: uuid }
+                level: { type: string, enum: [temporary_lock, wipe] }
+      responses:
+        '204': { description: Recorded; security alert sent for `wipe` }
+        default: { $ref: '#/components/responses/Error' }
+  /functions/v1/v1/household-invite:
+    post:
+      tags: [households]
+      summary: Create an invitation and email the link
+      operationId: sendHouseholdInvite
+      x-status: planned
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [household_id, email]
+              properties:
+                household_id: { type: string, format: uuid }
+                email: { type: string, format: email }
+                role: { type: string, enum: [admin, member, viewer] }
+      responses:
+        '202': { description: Invitation emailed }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+  /functions/v1/v1/receipts/ocr:
+    post:
+      tags: [receipts]
+      summary: Cloud OCR for web uploads (opt-in only; mobile OCR is on-device)
+      description: |
+        Returns extracted fields with per-field confidence. NEVER creates a transaction — the client
+        must show the review screen and the user must confirm (attachment `ocr_status` → `confirmed`).
+      operationId: ocrReceipt
+      x-status: planned
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [attachment_id]
+              properties:
+                attachment_id: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Extraction result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OcrResult' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+  /functions/v1/v1/imports/csv:
+    post:
+      tags: [import]
+      summary: Bank-statement / bulk CSV import — preview (dry run) or commit with a column mapping
+      operationId: importCsv
+      x-status: planned
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, account_id, mode]
+              properties:
+                file: { type: string, format: binary }
+                account_id: { type: string, format: uuid }
+                mode: { type: string, enum: [preview, commit] }
+                mapping:
+                  type: string
+                  description: 'JSON: {date, amount|debit+credit, description, date_format, decimal_separator}'
+      responses:
+        '200':
+          description: Preview rows with duplicate flags, or commit summary
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportResult' }
+        default: { $ref: '#/components/responses/Error' }
+  /functions/v1/v1/reports/{report}:
+    post:
+      tags: [reports]
+      summary: Render a report as PDF, XLSX or CSV (numbers taken from the same SQL as the screen)
+      operationId: renderReport
+      x-status: planned
+      parameters:
+        - name: report
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [income, expense, cash_flow, net_worth, account_statement, credit_card, debt, budget,
+                   savings, subscriptions, household, tax_summary]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [format, from, to]
+              properties:
+                format: { type: string, enum: [pdf, xlsx, csv] }
+                from: { type: string, format: date }
+                to: { type: string, format: date }
+                currency: { $ref: '#/components/schemas/CurrencyCode' }
+                locale: { type: string, enum: [en, ur] }
+                filters: { type: object }
+      responses:
+        '200':
+          description: Signed URL to the generated file (1 hour) and a checksum of the source figures
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url: { type: string, format: uri }
+                  expires_at: { type: string, format: date-time }
+                  figures_sha256: { type: string }
+        default: { $ref: '#/components/responses/Error' }
+  /functions/v1/v1/insights/generate:
+    post:
+      tags: [insights]
+      summary: Regenerate insights on demand (rules + statistics; LLM narrative only with opt-in)
+      description: Sends ONLY aggregated, anonymised totals to the LLM provider. Output is labelled `estimate`/`insight`.
+      operationId: generateInsights
+      x-status: planned
+      responses:
+        '202': { description: Queued }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+  /functions/v1/v1/webhooks:
+    post:
+      tags: [webhooks]
+      summary: Create a webhook; returns the signing secret ONCE (stored in Vault)
+      operationId: createWebhook
+      x-status: planned
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url, events]
+              properties:
+                url: { type: string, format: uri, pattern: '^https://' }
+                events:
+                  type: array
+                  items: { type: string, enum: [transaction.created, budget.exceeded, bill.due, debt.reminder] }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  signing_secret: { type: string, description: 'Shown once. HMAC-SHA256 key for X-ProMoney-Signature' }
+        default: { $ref: '#/components/responses/Error' }
+  /functions/v1/v1/app-config:
+    get:
+      tags: [platform]
+      summary: Minimum/latest supported client versions for the force-update flow
+      operationId: getAppConfig
+      x-status: planned
+      security: [{ apiKey: [] }]
+      parameters:
+        - { name: platform, in: query, required: true, schema: { type: string, enum: [web, android, ios] } }
+      responses:
+        '200':
+          description: Version policy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  min_supported_version: { type: string }
+                  latest_version: { type: string }
+                  update_message: { type: string }
+                  store_url: { type: string }
+
+components:
+  securitySchemes:
+    supabaseJwt: { type: http, scheme: bearer, bearerFormat: JWT }
+    apiKey: { type: apiKey, in: header, name: apikey }
+  headers:
+    Retry-After: { schema: { type: integer }, description: Seconds until the rate-limit window resets }
+    Deprecation: { schema: { type: string }, description: 'RFC 9745 — set on deprecated /v1 endpoints' }
+    Sunset: { schema: { type: string }, description: 'RFC 8594 — removal date of a deprecated endpoint' }
+  responses:
+    Error:
+      description: Structured error. Never contains stack traces or SQL.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    RateLimited:
+      description: 100 req/min per user, 10 req/min unauthenticated (per IP)
+      headers:
+        Retry-After: { $ref: '#/components/headers/Retry-After' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Decimal:
+      type: string
+      pattern: '^-?\d{1,15}(\.\d{1,10})?$'
+      description: Exact decimal as a string. Never a JSON number.
+      examples: ['12345.67', '0.0035714286']
+    CurrencyCode: { type: string, pattern: '^[A-Z]{3}$', examples: [PKR, USD] }
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: |
+            PM401 not_authenticated · PM403 permission / use_compound_operation_api · PM404 not found ·
+            PM409 version_conflict / state conflict · PM410 expired · PM422 validation · PM429 rate limited.
+            PostgreSQL SQLSTATEs 42501 (RLS denied) and 23503 (foreign key) may also surface from PostgREST.
+          examples: [PM409]
+        message: { type: string, examples: [version_conflict] }
+        field: { type: string }
+        details: { type: string }
+    CreateTransferRequest:
+      type: object
+      required: [p_id, p_from_account, p_to_account, p_from_amount, p_date]
+      properties:
+        p_id: { type: string, format: uuid, description: Client-generated; idempotency key }
+        p_from_account: { type: string, format: uuid }
+        p_to_account: { type: string, format: uuid }
+        p_from_amount: { $ref: '#/components/schemas/Decimal' }
+        p_to_amount: { $ref: '#/components/schemas/Decimal', description: Required when currencies differ }
+        p_date: { type: string, format: date }
+        p_purpose: { type: string, enum: [transfer, card_payment, savings_deposit, savings_withdrawal, cash_withdrawal, cash_deposit] }
+        p_description: { type: string, maxLength: 200 }
+        p_fee_amount: { $ref: '#/components/schemas/Decimal' }
+        p_out_txn_id: { type: string, format: uuid }
+        p_in_txn_id: { type: string, format: uuid }
+        p_fee_txn_id: { type: string, format: uuid }
+        p_notes: { type: string, maxLength: 2000 }
+    CreateTransferResponse:
+      type: object
+      properties:
+        transfer_id: { type: string, format: uuid }
+        out_transaction_id: { type: string, format: uuid }
+        in_transaction_id: { type: string, format: uuid }
+        fee_transaction_id: { type: [string, 'null'], format: uuid }
+        replayed: { type: boolean }
+    RecordDebtPaymentRequest:
+      type: object
+      required: [p_payment_id, p_debt_id, p_amount, p_payment_date]
+      properties:
+        p_payment_id: { type: string, format: uuid }
+        p_debt_id: { type: string, format: uuid }
+        p_amount: { $ref: '#/components/schemas/Decimal' }
+        p_payment_date: { type: string, format: date }
+        p_account_id: { type: string, format: uuid, description: Omit to record without a money movement }
+        p_principal: { $ref: '#/components/schemas/Decimal' }
+        p_interest: { $ref: '#/components/schemas/Decimal' }
+        p_charges: { $ref: '#/components/schemas/Decimal' }
+        p_is_early_settlement: { type: boolean }
+        p_notes: { type: string }
+        p_principal_txn_id: { type: string, format: uuid }
+        p_interest_txn_id: { type: string, format: uuid }
+        p_charges_txn_id: { type: string, format: uuid }
+    RecordDebtPaymentResponse:
+      type: object
+      properties:
+        payment_id: { type: string, format: uuid }
+        principal_portion: { $ref: '#/components/schemas/Decimal' }
+        interest_portion: { $ref: '#/components/schemas/Decimal' }
+        charges_portion: { $ref: '#/components/schemas/Decimal' }
+        principal_outstanding: { $ref: '#/components/schemas/Decimal' }
+        replayed: { type: boolean }
+    CashFlowRow:
+      type: object
+      properties:
+        currency_code: { $ref: '#/components/schemas/CurrencyCode' }
+        income: { $ref: '#/components/schemas/Decimal' }
+        expenses: { $ref: '#/components/schemas/Decimal' }
+        refunds: { $ref: '#/components/schemas/Decimal' }
+        net_expenses: { $ref: '#/components/schemas/Decimal' }
+        net_cash_flow: { $ref: '#/components/schemas/Decimal' }
+    NetWorth:
+      type: object
+      properties:
+        assets: { $ref: '#/components/schemas/Decimal' }
+        liabilities: { $ref: '#/components/schemas/Decimal' }
+        net_worth: { $ref: '#/components/schemas/Decimal' }
+        missing_rates: { type: [array, 'null'], items: { type: string } }
+        stale_rates: { type: boolean }
+    SyncPullResponse:
+      type: object
+      required: [scope, changes, next_cursor, has_more, households, server_time]
+      properties:
+        scope: { type: string, format: uuid }
+        changes:
+          type: array
+          items:
+            type: object
+            properties:
+              table: { type: string }
+              seq: { type: integer, format: int64 }
+              row: { type: object, description: 'Full row incl. version and deleted_at (tombstones included)' }
+        next_cursor: { type: integer, format: int64 }
+        has_more: { type: boolean }
+        households: { type: array, items: { type: string, format: uuid } }
+        server_time: { type: string, format: date-time }
+    DeviceRegistration:
+      type: object
+      required: [id, platform]
+      properties:
+        id: { type: string, format: uuid, description: Installation id }
+        platform: { type: string, enum: [web, android, ios] }
+        device_name: { type: string }
+        app_version: { type: string }
+        os_version: { type: string }
+        locale: { type: string }
+        push_provider: { type: string, enum: [fcm, apns, webpush] }
+        push_token: { type: string }
+        web_push_subscription: { type: object }
+    Session:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        device_name: { type: string }
+        platform: { type: string }
+        ip_address: { type: string }
+        created_at: { type: string, format: date-time }
+        last_active_at: { type: string, format: date-time }
+        current: { type: boolean }
+    OcrField:
+      type: object
+      properties:
+        value: { type: [string, 'null'] }
+        confidence: { type: number, minimum: 0, maximum: 1, description: 'Model confidence (not money; float is fine)' }
+    OcrResult:
+      type: object
+      properties:
+        merchant: { $ref: '#/components/schemas/OcrField' }
+        amount: { $ref: '#/components/schemas/OcrField' }
+        date: { $ref: '#/components/schemas/OcrField' }
+        tax: { $ref: '#/components/schemas/OcrField' }
+        currency: { $ref: '#/components/schemas/OcrField' }
+        requires_user_confirmation: { type: boolean, const: true }
+    ImportResult:
+      type: object
+      properties:
+        mode: { type: string, enum: [preview, commit] }
+        rows_total: { type: integer }
+        rows_valid: { type: integer }
+        possible_duplicates: { type: integer }
+        rows:
+          type: array
+          items:
+            type: object
+            properties:
+              line: { type: integer }
+              txn_date: { type: string, format: date }
+              amount: { $ref: '#/components/schemas/Decimal' }
+              description: { type: string }
+              duplicate_of: { type: [string, 'null'], format: uuid }
+              error: { type: [string, 'null'] }
+        created_transaction_ids: { type: array, items: { type: string, format: uuid } }
+tags:
+  - { name: ledger }
+  - { name: debts }
+  - { name: reports }
+  - { name: currency }
+  - { name: sync }
+  - { name: households }
+  - { name: privacy }
+  - { name: devices }
+  - { name: security }
+  - { name: receipts }
+  - { name: import }
+  - { name: insights }
+  - { name: webhooks }
+  - { name: platform }
