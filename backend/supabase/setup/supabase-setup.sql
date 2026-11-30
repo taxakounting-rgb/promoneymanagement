@@ -1,0 +1,3112 @@
+-- ============================================================================
+-- ProMoney Management — ONE-TIME SETUP for a new Supabase project
+-- Paste this whole file into Supabase Dashboard -> SQL Editor -> New query -> Run.
+-- It is all migrations in backend/supabase/migrations EXCEPT 1400_scheduled_jobs
+-- (cron jobs call Edge Functions that are not built yet).
+-- Generated from the migrations folder. Do not edit by hand.
+-- Run it only once per project. For later changes use the Supabase CLI (supabase db push).
+-- ============================================================================
+
+
+-- >>> 20261201000100_foundation.sql
+-- ============================================================================
+-- ProMoney Management — 0100 foundation
+-- Extensions, private schema, exact money arithmetic helpers, and the generic
+-- machinery every user-data table is registered with:
+--   * row metadata + optimistic concurrency   (private.tg_row_meta)
+--   * audit logging                           (private.tg_audit)
+--   * commit-ordered sync change log          (private.tg_sync_change)
+-- See docs/architecture/offline-sync-design.md and docs/security/auth-design.md.
+-- ============================================================================
+
+create schema if not exists extensions;
+create extension if not exists pgcrypto with schema extensions;
+create extension if not exists citext   with schema extensions;
+create extension if not exists pg_trgm  with schema extensions;
+
+-- Functions/tables that must never be reachable through the PostgREST API.
+create schema if not exists private;
+revoke all on schema private from public;
+grant usage on schema private to authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- Exact decimal helpers. NUMERIC multiplication is exact; division is not, so
+-- every division that produces money goes through div_round_half_even, which
+-- uses integer quotient/remainder for an exact banker's rounding decision.
+-- ---------------------------------------------------------------------------
+create or replace function private.div_round_half_even(num numeric, den numeric, places int)
+returns numeric language plpgsql immutable strict parallel safe set search_path = '' as $$
+declare
+  n numeric; d numeric; q numeric; r numeric; twice numeric; neg boolean;
+begin
+  if den = 0 then raise exception using errcode = '22012', message = 'division_by_zero'; end if;
+  neg := (num < 0) <> (den < 0);
+  n := abs(num) * power(10::numeric, places);
+  d := abs(den);
+  -- make n and d integers so div/mod are exact
+  while n <> trunc(n) or d <> trunc(d) loop
+    n := n * 10; d := d * 10;
+  end loop;
+  q := div(n, d);
+  r := n - q * d;
+  twice := 2 * r;
+  if twice > d or (twice = d and mod(q, 2) = 1) then
+    q := q + 1;
+  end if;
+  q := q / power(10::numeric, places);
+  q := round(q, greatest(places, 0));
+  return case when neg then -q else q end;
+end $$;
+
+create or replace function private.round_half_even(v numeric, places int)
+returns numeric language sql immutable strict parallel safe set search_path = '' as $$
+  select private.div_round_half_even(v, 1, places)
+$$;
+
+-- Adds months to a date, clamping to the last day of the target month
+-- (2026-01-31 + 1 month = 2026-02-28). Always computed from the anchor date,
+-- never cumulatively, so schedules don't drift (calculation-spec §7.3).
+create or replace function private.add_months_clamped(anchor date, months int)
+returns date language sql immutable strict parallel safe set search_path = '' as $$
+  select (anchor + make_interval(months => months))::date
+$$;
+
+-- ---------------------------------------------------------------------------
+-- Internal-operation flag. Guard triggers that forbid direct client edits
+-- (e.g. editing one leg of a transfer) are bypassed only inside server RPCs
+-- that set this transaction-local flag. Clients cannot set GUCs: PostgREST
+-- only exposes functions in the `public` schema.
+-- ---------------------------------------------------------------------------
+create or replace function private.begin_internal_op() returns void
+language sql volatile set search_path = '' as $$ select set_config('promoney.internal_op', 'on', true); $$;
+create or replace function private.end_internal_op() returns void
+language sql volatile set search_path = '' as $$ select set_config('promoney.internal_op', 'off', true); $$;
+create or replace function private.internal_op() returns boolean
+language sql stable set search_path = '' as $$ select coalesce(current_setting('promoney.internal_op', true), '') = 'on' $$;
+
+-- ---------------------------------------------------------------------------
+-- Audit log (append-only; written only by trigger / service role).
+-- user_id intentionally has no FK: audit rows must survive account erasure in
+-- pseudonymised form (docs/security/auth-design.md §9).
+-- ---------------------------------------------------------------------------
+create table public.audit_logs (
+  id             uuid primary key default gen_random_uuid(),
+  user_id        uuid,
+  actor_id       uuid,
+  actor_role     text,
+  action         text not null check (action in
+                   ('INSERT','UPDATE','DELETE','SOFT_DELETE','RESTORE',
+                    'LOGIN','LOGOUT','PASSWORD_CHANGE','DEVICE_ADDED','DEVICE_REVOKED',
+                    'SESSION_REVOKED','DATA_EXPORT','ACCOUNT_DELETION_REQUESTED',
+                    'ACCOUNT_DELETION_CANCELLED','PIN_LOCKOUT','MFA_CHANGE')),
+  table_name     text,
+  record_id      uuid,
+  old_data       jsonb,
+  new_data       jsonb,
+  changed_fields text[],
+  ip_address     text,
+  user_agent     text,
+  created_at     timestamptz not null default now()
+);
+create index audit_logs_user_created_idx on public.audit_logs (user_id, created_at desc);
+create index audit_logs_record_idx on public.audit_logs (table_name, record_id);
+alter table public.audit_logs enable row level security;
+create policy audit_logs_owner_select on public.audit_logs
+  for select to authenticated using (user_id = (select auth.uid()));
+
+-- ---------------------------------------------------------------------------
+-- Sync change log. One row per synced record holding the sequence number of
+-- its latest committed change. Sequence numbers are assigned at COMMIT time
+-- under a per-scope advisory lock, so within a scope (a user or a household)
+-- seq order == commit order and a client cursor can never skip a change.
+-- ---------------------------------------------------------------------------
+create sequence private.sync_seq as bigint;
+
+create table public.sync_changes (
+  table_name text   not null,
+  row_id     uuid   not null,
+  scope_id   uuid   not null,          -- user id or household id
+  seq        bigint not null,
+  changed_at timestamptz not null default now(),
+  primary key (table_name, row_id)
+);
+create index sync_changes_scope_seq_idx on public.sync_changes (scope_id, seq);
+alter table public.sync_changes enable row level security;
+-- SELECT policy is created in the households migration (needs membership helper).
+
+-- ---------------------------------------------------------------------------
+-- Generic trigger functions
+-- ---------------------------------------------------------------------------
+
+-- BEFORE INSERT OR UPDATE: timestamps, version, immutable ownership, and
+-- optimistic concurrency. Clients MUST send the version they edited; a stale
+-- version raises PM409 (mapped to HTTP 409 by the API layer).
+create or replace function private.tg_row_meta()
+returns trigger language plpgsql set search_path = '' as $$
+declare
+  o jsonb; n jsonb; k text;
+begin
+  if tg_op = 'INSERT' then
+    new.created_at := now();
+    new.updated_at := now();
+    new.version := 1;
+    return new;
+  end if;
+
+  if new.version is distinct from old.version then
+    raise exception using
+      errcode = 'PM409',
+      message = 'version_conflict',
+      detail  = format('table=%s id=%s client_version=%s server_version=%s',
+                       tg_table_name, old.id, new.version, old.version);
+  end if;
+
+  o := to_jsonb(old);
+  n := to_jsonb(new);
+  foreach k in array array['id','user_id','household_id','created_by'] loop
+    if o ? k and (n -> k) is distinct from (o -> k) then
+      raise exception using errcode = 'PM403', message = 'immutable_column',
+        detail = format('%s.%s cannot be changed', tg_table_name, k);
+    end if;
+  end loop;
+
+  new.created_at := old.created_at;
+  new.updated_at := now();
+  new.version := old.version + 1;
+  return new;
+end $$;
+
+-- AFTER INSERT/UPDATE/DELETE: append to audit_logs.
+create or replace function private.tg_audit()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  v_old jsonb; v_new jsonb; v_row jsonb; v_action text; v_changed text[];
+  v_headers jsonb; v_claims jsonb;
+begin
+  if tg_op in ('UPDATE','DELETE') then v_old := to_jsonb(old); end if;
+  if tg_op in ('INSERT','UPDATE') then v_new := to_jsonb(new); end if;
+  v_row := coalesce(v_new, v_old);
+  v_action := tg_op;
+
+  if tg_op = 'UPDATE' then
+    select array_agg(k order by k) into v_changed
+      from jsonb_object_keys(v_new) k
+     where (v_new -> k) is distinct from (v_old -> k)
+       and k not in ('updated_at','version');
+    if v_changed is null then return null; end if;          -- no-op update
+    if (v_old ->> 'deleted_at') is null and (v_new ->> 'deleted_at') is not null then
+      v_action := 'SOFT_DELETE';
+    elsif (v_old ->> 'deleted_at') is not null and (v_new ->> 'deleted_at') is null then
+      v_action := 'RESTORE';
+    end if;
+  end if;
+
+  begin
+    v_headers := nullif(current_setting('request.headers', true), '')::jsonb;
+  exception when others then v_headers := null;
+  end;
+  v_claims := coalesce(nullif(current_setting('request.jwt.claims', true), '')::jsonb, '{}'::jsonb);
+
+  insert into public.audit_logs
+    (user_id, actor_id, actor_role, action, table_name, record_id,
+     old_data, new_data, changed_fields, ip_address, user_agent)
+  values (
+    coalesce((v_row ->> 'user_id')::uuid, (v_claims ->> 'sub')::uuid, (v_row ->> 'created_by')::uuid),
+    (v_claims ->> 'sub')::uuid,
+    coalesce(v_claims ->> 'role', current_user),
+    v_action, tg_table_name, (v_row ->> 'id')::uuid,
+    v_old, v_new, v_changed,
+    split_part(coalesce(v_headers ->> 'x-forwarded-for', ''), ',', 1),
+    left(v_headers ->> 'user-agent', 512)
+  );
+  return null;
+end $$;
+
+-- DEFERRED constraint trigger: runs at commit. TG_ARGV[0] = scope column.
+create or replace function private.tg_sync_change()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  v_scope uuid;
+begin
+  v_scope := (to_jsonb(new) ->> tg_argv[0])::uuid;
+  if v_scope is null then return null; end if;
+  -- Serialise commits per scope so seq order equals commit order.
+  perform pg_advisory_xact_lock(hashtextextended('promoney.sync:' || v_scope::text, 0));
+  insert into public.sync_changes (table_name, row_id, scope_id, seq, changed_at)
+  values (tg_table_name, new.id, v_scope, nextval('private.sync_seq'), now())
+  on conflict (table_name, row_id) do update
+    set seq = excluded.seq, scope_id = excluded.scope_id, changed_at = excluded.changed_at;
+  return null;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- Registration helpers used by every later migration.
+-- ---------------------------------------------------------------------------
+
+-- Attach row-meta, audit and sync triggers and enable RLS.
+create or replace procedure private.register_table(
+  p_table regclass, p_scope_column text, p_audit boolean default true, p_sync boolean default true)
+language plpgsql set search_path = '' as $$
+begin
+  execute format('create trigger tg_00_row_meta before insert or update on %s
+                  for each row execute function private.tg_row_meta()', p_table);
+  if p_audit then
+    execute format('create trigger tg_90_audit after insert or update or delete on %s
+                    for each row execute function private.tg_audit()', p_table);
+  end if;
+  if p_sync then
+    execute format('create constraint trigger tg_99_sync after insert or update on %s
+                    deferrable initially deferred
+                    for each row execute function private.tg_sync_change(%L)', p_table, p_scope_column);
+  end if;
+  execute format('alter table %s enable row level security', p_table);
+end $$;
+
+-- Standard "owner only" policies. There is deliberately NO delete policy:
+-- user data is soft-deleted (deleted_at) so deletions sync as tombstones and
+-- financial history is never silently destroyed.
+create or replace procedure private.apply_owner_policies(
+  p_table regclass, p_owner_column text default 'user_id', p_writable boolean default true)
+language plpgsql set search_path = '' as $$
+declare
+  t text := (select relname from pg_class where oid = p_table);
+begin
+  execute format('create policy %I on %s for select to authenticated using (%I = (select auth.uid()))',
+                 t || '_owner_select', p_table, p_owner_column);
+  if p_writable then
+    execute format('create policy %I on %s for insert to authenticated with check (%I = (select auth.uid()))',
+                   t || '_owner_insert', p_table, p_owner_column);
+    execute format('create policy %I on %s for update to authenticated using (%I = (select auth.uid())) with check (%I = (select auth.uid()))',
+                   t || '_owner_update', p_table, p_owner_column, p_owner_column);
+  end if;
+end $$;
+
+-- >>> 20261201000200_reference_data.sql
+-- ============================================================================
+-- ProMoney Management — 0200 reference data
+-- currencies (ISO 4217), exchange_rates (historical, global), app_config
+-- (minimum supported client versions for the force-update flow).
+-- ============================================================================
+
+create table public.currencies (
+  code             char(3) primary key check (code ~ '^[A-Z]{3}$'),
+  name             text     not null,
+  symbol           text     not null,
+  minor_units      smallint not null check (minor_units between 0 and 4),   -- ISO 4217; storage/calc precision
+  display_decimals smallint not null check (display_decimals between 0 and 4), -- default UI precision
+  is_active        boolean  not null default true,
+  sort_order       int      not null default 1000,
+  check (display_decimals <= minor_units)
+);
+alter table public.currencies enable row level security;
+create policy currencies_read on public.currencies for select to anon, authenticated using (true);
+
+-- Generated by backend/database/scripts/gen-currencies.ts
+insert into public.currencies (code, name, symbol, minor_units, display_decimals, sort_order) values
+  ('AED', 'United Arab Emirates Dirham', 'AED', 2, 2, 3),
+  ('AFN', 'Afghan Afghani', 'AFN', 2, 0, 1000),
+  ('ALL', 'Albanian Lek', 'ALL', 2, 0, 1000),
+  ('AMD', 'Armenian Dram', 'AMD', 2, 2, 1000),
+  ('ANG', 'Netherlands Antillean Guilder', 'ANG', 2, 2, 1000),
+  ('AOA', 'Angolan Kwanza', 'AOA', 2, 2, 1000),
+  ('ARS', 'Argentine Peso', 'ARS', 2, 2, 1000),
+  ('AUD', 'Australian Dollar', 'A$', 2, 2, 8),
+  ('AWG', 'Aruban Florin', 'AWG', 2, 2, 1000),
+  ('AZN', 'Azerbaijani Manat', 'AZN', 2, 2, 1000),
+  ('BAM', 'Bosnia-Herzegovina Convertible Mark', 'BAM', 2, 2, 1000),
+  ('BBD', 'Barbadian Dollar', 'BBD', 2, 2, 1000),
+  ('BDT', 'Bangladeshi Taka', 'BDT', 2, 2, 1000),
+  ('BGN', 'Bulgarian Lev', 'BGN', 2, 2, 1000),
+  ('BHD', 'Bahraini Dinar', 'BHD', 3, 3, 1000),
+  ('BIF', 'Burundian Franc', 'BIF', 0, 0, 1000),
+  ('BMD', 'Bermudan Dollar', 'BMD', 2, 2, 1000),
+  ('BND', 'Brunei Dollar', 'BND', 2, 2, 1000),
+  ('BOB', 'Bolivian Boliviano', 'BOB', 2, 2, 1000),
+  ('BRL', 'Brazilian Real', 'R$', 2, 2, 1000),
+  ('BSD', 'Bahamian Dollar', 'BSD', 2, 2, 1000),
+  ('BTN', 'Bhutanese Ngultrum', 'BTN', 2, 2, 1000),
+  ('BWP', 'Botswanan Pula', 'BWP', 2, 2, 1000),
+  ('BYN', 'Belarusian Ruble', 'BYN', 2, 2, 1000),
+  ('BZD', 'Belize Dollar', 'BZD', 2, 2, 1000),
+  ('CAD', 'Canadian Dollar', 'CA$', 2, 2, 7),
+  ('CDF', 'Congolese Franc', 'CDF', 2, 2, 1000),
+  ('CHF', 'Swiss Franc', 'CHF', 2, 2, 1000),
+  ('CLP', 'Chilean Peso', 'CLP', 0, 0, 1000),
+  ('CNY', 'Chinese Yuan', 'CN¥', 2, 2, 1000),
+  ('COP', 'Colombian Peso', 'COP', 2, 0, 1000),
+  ('CRC', 'Costa Rican Colón', 'CRC', 2, 2, 1000),
+  ('CUC', 'Cuban Convertible Peso', 'CUC', 2, 2, 1000),
+  ('CUP', 'Cuban Peso', 'CUP', 2, 2, 1000),
+  ('CVE', 'Cape Verdean Escudo', 'CVE', 2, 2, 1000),
+  ('CZK', 'Czech Koruna', 'CZK', 2, 2, 1000),
+  ('DJF', 'Djiboutian Franc', 'DJF', 0, 0, 1000),
+  ('DKK', 'Danish Krone', 'DKK', 2, 2, 1000),
+  ('DOP', 'Dominican Peso', 'DOP', 2, 2, 1000),
+  ('DZD', 'Algerian Dinar', 'DZD', 2, 2, 1000),
+  ('EGP', 'Egyptian Pound', 'EGP', 2, 2, 1000),
+  ('ERN', 'Eritrean Nakfa', 'ERN', 2, 2, 1000),
+  ('ETB', 'Ethiopian Birr', 'ETB', 2, 2, 1000),
+  ('EUR', 'Euro', '€', 2, 2, 5),
+  ('FJD', 'Fijian Dollar', 'FJD', 2, 2, 1000),
+  ('FKP', 'Falkland Islands Pound', 'FKP', 2, 2, 1000),
+  ('GBP', 'British Pound', '£', 2, 2, 4),
+  ('GEL', 'Georgian Lari', 'GEL', 2, 2, 1000),
+  ('GHS', 'Ghanaian Cedi', 'GHS', 2, 2, 1000),
+  ('GIP', 'Gibraltar Pound', 'GIP', 2, 2, 1000),
+  ('GMD', 'Gambian Dalasi', 'GMD', 2, 2, 1000),
+  ('GNF', 'Guinean Franc', 'GNF', 0, 0, 1000),
+  ('GTQ', 'Guatemalan Quetzal', 'GTQ', 2, 2, 1000),
+  ('GYD', 'Guyanaese Dollar', 'GYD', 2, 2, 1000),
+  ('HKD', 'Hong Kong Dollar', 'HK$', 2, 2, 1000),
+  ('HNL', 'Honduran Lempira', 'HNL', 2, 2, 1000),
+  ('HRK', 'Croatian Kuna', 'HRK', 2, 2, 1000),
+  ('HTG', 'Haitian Gourde', 'HTG', 2, 2, 1000),
+  ('HUF', 'Hungarian Forint', 'HUF', 2, 0, 1000),
+  ('IDR', 'Indonesian Rupiah', 'IDR', 2, 0, 1000),
+  ('ILS', 'Israeli New Shekel', '₪', 2, 2, 1000),
+  ('INR', 'Indian Rupee', '₹', 2, 2, 9),
+  ('IQD', 'Iraqi Dinar', 'IQD', 3, 0, 1000),
+  ('IRR', 'Iranian Rial', 'IRR', 2, 0, 1000),
+  ('ISK', 'Icelandic Króna', 'ISK', 0, 0, 1000),
+  ('JMD', 'Jamaican Dollar', 'JMD', 2, 2, 1000),
+  ('JOD', 'Jordanian Dinar', 'JOD', 3, 3, 1000),
+  ('JPY', 'Japanese Yen', '¥', 0, 0, 1000),
+  ('KES', 'Kenyan Shilling', 'KES', 2, 2, 1000),
+  ('KGS', 'Kyrgyz Som', 'KGS', 2, 2, 1000),
+  ('KHR', 'Cambodian Riel', 'KHR', 2, 2, 1000),
+  ('KMF', 'Comorian Franc', 'KMF', 0, 0, 1000),
+  ('KPW', 'North Korean Won', 'KPW', 2, 0, 1000),
+  ('KRW', 'South Korean Won', '₩', 0, 0, 1000),
+  ('KWD', 'Kuwaiti Dinar', 'KWD', 3, 3, 1000),
+  ('KYD', 'Cayman Islands Dollar', 'KYD', 2, 2, 1000),
+  ('KZT', 'Kazakhstani Tenge', 'KZT', 2, 2, 1000),
+  ('LAK', 'Laotian Kip', 'LAK', 2, 0, 1000),
+  ('LBP', 'Lebanese Pound', 'LBP', 2, 0, 1000),
+  ('LKR', 'Sri Lankan Rupee', 'LKR', 2, 2, 1000),
+  ('LRD', 'Liberian Dollar', 'LRD', 2, 2, 1000),
+  ('LSL', 'Lesotho Loti', 'LSL', 2, 2, 1000),
+  ('LYD', 'Libyan Dinar', 'LYD', 3, 3, 1000),
+  ('MAD', 'Moroccan Dirham', 'MAD', 2, 2, 1000),
+  ('MDL', 'Moldovan Leu', 'MDL', 2, 2, 1000),
+  ('MGA', 'Malagasy Ariary', 'MGA', 2, 0, 1000),
+  ('MKD', 'Macedonian Denar', 'MKD', 2, 2, 1000),
+  ('MMK', 'Myanmar Kyat', 'MMK', 2, 0, 1000),
+  ('MNT', 'Mongolian Tugrik', 'MNT', 2, 2, 1000),
+  ('MOP', 'Macanese Pataca', 'MOP', 2, 2, 1000),
+  ('MRU', 'Mauritanian Ouguiya', 'MRU', 2, 2, 1000),
+  ('MUR', 'Mauritian Rupee', 'MUR', 2, 2, 1000),
+  ('MVR', 'Maldivian Rufiyaa', 'MVR', 2, 2, 1000),
+  ('MWK', 'Malawian Kwacha', 'MWK', 2, 2, 1000),
+  ('MXN', 'Mexican Peso', 'MX$', 2, 2, 1000),
+  ('MYR', 'Malaysian Ringgit', 'MYR', 2, 2, 1000),
+  ('MZN', 'Mozambican Metical', 'MZN', 2, 2, 1000),
+  ('NAD', 'Namibian Dollar', 'NAD', 2, 2, 1000),
+  ('NGN', 'Nigerian Naira', 'NGN', 2, 2, 1000),
+  ('NIO', 'Nicaraguan Córdoba', 'NIO', 2, 2, 1000),
+  ('NOK', 'Norwegian Krone', 'NOK', 2, 2, 1000),
+  ('NPR', 'Nepalese Rupee', 'NPR', 2, 2, 1000),
+  ('NZD', 'New Zealand Dollar', 'NZ$', 2, 2, 1000),
+  ('OMR', 'Omani Rial', 'OMR', 3, 3, 1000),
+  ('PAB', 'Panamanian Balboa', 'PAB', 2, 2, 1000),
+  ('PEN', 'Peruvian Sol', 'PEN', 2, 2, 1000),
+  ('PGK', 'Papua New Guinean Kina', 'PGK', 2, 2, 1000),
+  ('PHP', 'Philippine Peso', '₱', 2, 2, 1000),
+  ('PKR', 'Pakistani Rupee', 'PKR', 2, 0, 1),
+  ('PLN', 'Polish Zloty', 'PLN', 2, 2, 1000),
+  ('PYG', 'Paraguayan Guarani', 'PYG', 0, 0, 1000),
+  ('QAR', 'Qatari Riyal', 'QAR', 2, 2, 1000),
+  ('RON', 'Romanian Leu', 'RON', 2, 2, 1000),
+  ('RSD', 'Serbian Dinar', 'RSD', 2, 2, 1000),
+  ('RUB', 'Russian Ruble', 'RUB', 2, 2, 1000),
+  ('RWF', 'Rwandan Franc', 'RWF', 0, 0, 1000),
+  ('SAR', 'Saudi Riyal', 'SAR', 2, 2, 6),
+  ('SBD', 'Solomon Islands Dollar', 'SBD', 2, 2, 1000),
+  ('SCR', 'Seychellois Rupee', 'SCR', 2, 2, 1000),
+  ('SDG', 'Sudanese Pound', 'SDG', 2, 2, 1000),
+  ('SEK', 'Swedish Krona', 'SEK', 2, 2, 1000),
+  ('SGD', 'Singapore Dollar', 'SGD', 2, 2, 1000),
+  ('SHP', 'St. Helena Pound', 'SHP', 2, 2, 1000),
+  ('SLE', 'Sierra Leonean Leone', 'SLE', 2, 2, 1000),
+  ('SLL', 'Sierra Leonean Leone (1964—2022)', 'SLL', 2, 0, 1000),
+  ('SOS', 'Somali Shilling', 'SOS', 2, 0, 1000),
+  ('SRD', 'Surinamese Dollar', 'SRD', 2, 2, 1000),
+  ('SSP', 'South Sudanese Pound', 'SSP', 2, 2, 1000),
+  ('STN', 'São Tomé & Príncipe Dobra', 'STN', 2, 2, 1000),
+  ('SVC', 'Salvadoran Colón', 'SVC', 2, 2, 1000),
+  ('SYP', 'Syrian Pound', 'SYP', 2, 0, 1000),
+  ('SZL', 'Swazi Lilangeni', 'SZL', 2, 2, 1000),
+  ('THB', 'Thai Baht', 'THB', 2, 2, 1000),
+  ('TJS', 'Tajikistani Somoni', 'TJS', 2, 2, 1000),
+  ('TMT', 'Turkmenistani Manat', 'TMT', 2, 2, 1000),
+  ('TND', 'Tunisian Dinar', 'TND', 3, 3, 1000),
+  ('TOP', 'Tongan Paʻanga', 'TOP', 2, 2, 1000),
+  ('TRY', 'Turkish Lira', 'TRY', 2, 2, 1000),
+  ('TTD', 'Trinidad & Tobago Dollar', 'TTD', 2, 2, 1000),
+  ('TWD', 'New Taiwan Dollar', 'NT$', 2, 2, 1000),
+  ('TZS', 'Tanzanian Shilling', 'TZS', 2, 2, 1000),
+  ('UAH', 'Ukrainian Hryvnia', 'UAH', 2, 2, 1000),
+  ('UGX', 'Ugandan Shilling', 'UGX', 0, 0, 1000),
+  ('USD', 'US Dollar', '$', 2, 2, 2),
+  ('UYU', 'Uruguayan Peso', 'UYU', 2, 2, 1000),
+  ('UZS', 'Uzbekistani Som', 'UZS', 2, 2, 1000),
+  ('VES', 'Venezuelan Bolívar', 'VES', 2, 2, 1000),
+  ('VND', 'Vietnamese Dong', '₫', 0, 0, 1000),
+  ('VUV', 'Vanuatu Vatu', 'VUV', 0, 0, 1000),
+  ('WST', 'Samoan Tala', 'WST', 2, 2, 1000),
+  ('XAF', 'Central African CFA Franc', 'FCFA', 0, 0, 1000),
+  ('XCD', 'East Caribbean Dollar', 'EC$', 2, 2, 1000),
+  ('XCG', 'Caribbean guilder', 'Cg.', 2, 2, 1000),
+  ('XOF', 'West African CFA Franc', 'F CFA', 0, 0, 1000),
+  ('XPF', 'CFP Franc', 'CFPF', 0, 0, 1000),
+  ('YER', 'Yemeni Rial', 'YER', 2, 0, 1000),
+  ('ZAR', 'South African Rand', 'ZAR', 2, 2, 1000),
+  ('ZMW', 'Zambian Kwacha', 'ZMW', 2, 2, 1000),
+  ('ZWG', 'Zimbabwean Gold', 'ZWG', 2, 2, 1000),
+  ('ZWL', 'Zimbabwean Dollar (2009–2024)', 'ZWL', 2, 2, 1000)
+on conflict (code) do nothing;
+
+-- Rates are stored as: 1 unit of base_currency = rate units of quote_currency.
+-- The refresh job stores USD-based rates; cross rates are triangulated.
+create table public.exchange_rates (
+  id             uuid primary key default gen_random_uuid(),
+  base_currency  char(3) not null references public.currencies(code),
+  quote_currency char(3) not null references public.currencies(code),
+  rate           numeric(24,10) not null check (rate > 0),
+  rate_date      date not null,
+  source         text not null default 'openexchangerates',
+  fetched_at     timestamptz not null default now(),
+  unique (base_currency, quote_currency, rate_date, source),
+  check (base_currency <> quote_currency)
+);
+create index exchange_rates_lookup_idx on public.exchange_rates (base_currency, quote_currency, rate_date desc);
+alter table public.exchange_rates enable row level security;
+create policy exchange_rates_read on public.exchange_rates for select to authenticated using (true);
+
+-- Rate to convert 1 unit of p_from into p_to on p_on (latest rate on or before
+-- that date). Direct pair first, then inverse, then triangulation via USD.
+-- is_stale = the newest rate used is older than p_max_age_days.
+create or replace function public.fx_rate(p_from char(3), p_to char(3), p_on date default current_date,
+                                          p_max_age_days int default 3)
+returns table (rate numeric, rate_date date, is_stale boolean)
+language plpgsql stable set search_path = '' as $$
+declare
+  r1 record; r2 record;
+begin
+  if p_from = p_to then
+    return query select 1::numeric, p_on, false; return;
+  end if;
+
+  select e.rate, e.rate_date into r1 from public.exchange_rates e
+   where e.base_currency = p_from and e.quote_currency = p_to and e.rate_date <= p_on
+   order by e.rate_date desc, e.fetched_at desc limit 1;
+  if found then
+    return query select r1.rate, r1.rate_date, (p_on - r1.rate_date) > p_max_age_days; return;
+  end if;
+
+  select e.rate, e.rate_date into r1 from public.exchange_rates e
+   where e.base_currency = p_to and e.quote_currency = p_from and e.rate_date <= p_on
+   order by e.rate_date desc, e.fetched_at desc limit 1;
+  if found then
+    return query select round(1 / r1.rate, 10), r1.rate_date, (p_on - r1.rate_date) > p_max_age_days; return;
+  end if;
+
+  -- triangulate through USD: from->USD and USD->to
+  select x.rate, x.rate_date into r1 from public.fx_rate(p_from, 'USD', p_on, p_max_age_days) x
+   where p_from <> 'USD';
+  select x.rate, x.rate_date into r2 from public.fx_rate('USD', p_to, p_on, p_max_age_days) x
+   where p_to <> 'USD';
+  if r1.rate is not null and r2.rate is not null then
+    return query select round(r1.rate * r2.rate, 10), least(r1.rate_date, r2.rate_date),
+                        (p_on - least(r1.rate_date, r2.rate_date)) > p_max_age_days;
+  end if;
+  return;  -- no rate known: empty result, caller must handle
+end $$;
+
+create table public.app_config (
+  platform              text primary key check (platform in ('web','android','ios')),
+  min_supported_version text not null,     -- below this: blocking force-update screen
+  latest_version        text not null,     -- below this: soft update prompt
+  update_message        text,
+  store_url             text,
+  updated_at            timestamptz not null default now()
+);
+alter table public.app_config enable row level security;
+create policy app_config_read on public.app_config for select to anon, authenticated using (true);
+insert into public.app_config (platform, min_supported_version, latest_version) values
+  ('web', '0.1.0', '0.1.0'), ('android', '0.1.0', '0.1.0'), ('ios', '0.1.0', '0.1.0');
+
+-- >>> 20261201000300_identity.sql
+-- ============================================================================
+-- ProMoney Management — 0300 identity
+-- profiles, user_settings, user_devices, user_sessions, signup bootstrap,
+-- account deletion request/cancel.
+-- ============================================================================
+
+create table public.profiles (
+  id                      uuid primary key references auth.users(id) on delete cascade,
+  display_name            text check (char_length(display_name) <= 100),
+  avatar_path             text,
+  country_code            char(2) not null default 'PK' check (country_code ~ '^[A-Z]{2}$'),
+  phone                   text check (phone ~ '^\+[1-9][0-9]{6,14}$'),
+  default_currency        char(3) not null default 'PKR' references public.currencies(code),
+  language                text not null default 'en' check (language in ('en','ur')),
+  timezone                text not null default 'Asia/Karachi',
+  onboarding_completed_at timestamptz,
+  terms_accepted_version  text,
+  terms_accepted_at       timestamptz,
+  marketing_consent       boolean not null default false,
+  marketing_consent_at    timestamptz,
+  deletion_requested_at   timestamptz,
+  deletion_scheduled_for  timestamptz,
+  created_at              timestamptz not null default now(),
+  updated_at              timestamptz not null default now(),
+  deleted_at              timestamptz,
+  version                 int not null default 1
+);
+
+create or replace function private.tg_validate_profile()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if not exists (select 1 from pg_catalog.pg_timezone_names where name = new.timezone) then
+    raise exception using errcode = 'PM422', message = 'invalid_timezone', detail = new.timezone;
+  end if;
+  if new.marketing_consent and (tg_op = 'INSERT' or not old.marketing_consent) then
+    new.marketing_consent_at := now();
+  end if;
+  return new;
+end $$;
+create trigger tg_10_validate before insert or update on public.profiles
+  for each row execute function private.tg_validate_profile();
+call private.register_table('public.profiles', 'id');
+call private.apply_owner_policies('public.profiles', 'id', false);
+create policy profiles_owner_update on public.profiles for update to authenticated
+  using (id = (select auth.uid())) with check (id = (select auth.uid()));
+-- Column-level: users may not write deletion/terms bookkeeping directly.
+revoke insert, update on public.profiles from authenticated, anon;
+grant update (display_name, avatar_path, country_code, phone, default_currency, language, timezone,
+              onboarding_completed_at, marketing_consent, version) on public.profiles to authenticated;
+
+create table public.user_settings (
+  id                       uuid primary key default gen_random_uuid(),
+  user_id                  uuid not null unique default auth.uid() references public.profiles(id) on delete cascade,
+  theme                    text not null default 'dark' check (theme in ('dark','light','system')),
+  high_contrast            boolean not null default false,
+  reporting_currency       char(3) not null default 'PKR' references public.currencies(code),
+  week_start               smallint not null default 1 check (week_start between 1 and 7),  -- ISO: 1 = Monday
+  date_format              text not null default 'dd/MM/yyyy',
+  amount_display           text not null default 'currency_default' check (amount_display in ('currency_default','always_minor_units')),
+  notification_prefs       jsonb not null default '{
+     "bill_due": true, "budget": true, "card_due": true, "loan_due": true, "unusual_spending": true,
+     "savings_milestone": true, "sync_error": true, "security": true, "monthly_summary": true,
+     "channels": {"push": true, "email": false, "in_app": true}}'::jsonb,
+  quiet_hours_start        time default '23:00',
+  quiet_hours_end          time default '07:00',
+  payment_allocation       text not null default 'interest_first' check (payment_allocation in ('interest_first','principal_first')),
+  budget_alert_thresholds  smallint[] not null default '{50,80,100}',
+  auto_categorize          boolean not null default true,
+  ai_insights_opt_in       boolean not null default false,  -- consent to send aggregated, anonymised totals to the AI provider
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1
+);
+call private.register_table('public.user_settings', 'user_id');
+call private.apply_owner_policies('public.user_settings');
+
+create table public.user_devices (
+  id                    uuid primary key,                -- client-generated installation id
+  user_id               uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  platform              text not null check (platform in ('web','android','ios')),
+  device_name           text check (char_length(device_name) <= 100),
+  model                 text,
+  os_version            text,
+  app_version           text,
+  app_build             int,
+  locale                text,
+  push_provider         text check (push_provider in ('fcm','apns','webpush')),
+  push_token            text,
+  web_push_subscription jsonb,
+  push_token_updated_at timestamptz,
+  dashboard_layout      jsonb,                           -- per-device widget order/visibility
+  last_seen_at          timestamptz,
+  revoked_at            timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  unique (id, user_id)
+);
+create unique index user_devices_push_token_uq on public.user_devices (push_token)
+  where push_token is not null and revoked_at is null and deleted_at is null;
+create index user_devices_user_idx on public.user_devices (user_id);
+call private.register_table('public.user_devices', 'user_id');
+call private.apply_owner_policies('public.user_devices');
+-- revoked_at is set only by the session/device Edge Function (service role).
+revoke update on public.user_devices from authenticated;
+grant update (device_name, model, os_version, app_version, app_build, locale, push_provider, push_token,
+              web_push_subscription, push_token_updated_at, dashboard_layout, last_seen_at, deleted_at, version)
+  on public.user_devices to authenticated;
+
+-- Mirror of auth sessions enriched with device info. Written by the
+-- `v1/sessions` Edge Function (service role); users can only read.
+create table public.user_sessions (
+  id              uuid primary key default gen_random_uuid(),
+  user_id         uuid not null references public.profiles(id) on delete cascade,
+  auth_session_id uuid not null unique,
+  device_id       uuid,
+  ip_address      text,
+  user_agent      text,
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now(),
+  last_active_at  timestamptz,
+  revoked_at      timestamptz,
+  revoked_reason  text,
+  deleted_at      timestamptz,
+  version         int not null default 1,
+  foreign key (device_id, user_id) references public.user_devices(id, user_id)
+);
+create index user_sessions_user_idx on public.user_sessions (user_id, created_at desc);
+call private.register_table('public.user_sessions', 'user_id', p_audit => false);
+call private.apply_owner_policies('public.user_sessions', 'user_id', false);
+
+-- ---------------------------------------------------------------------------
+-- Signup bootstrap: profile + settings + default categories.
+-- (seed_default_categories is defined in the ledger migration.)
+-- ---------------------------------------------------------------------------
+create or replace function private.on_auth_user_created()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  v_currency char(3) := coalesce(nullif(new.raw_user_meta_data ->> 'default_currency', ''), 'PKR');
+  v_lang     text    := coalesce(nullif(new.raw_user_meta_data ->> 'language', ''), 'en');
+begin
+  if not exists (select 1 from public.currencies where code = v_currency) then v_currency := 'PKR'; end if;
+  if v_lang not in ('en','ur') then v_lang := 'en'; end if;
+  insert into public.profiles (id, display_name, default_currency, language)
+  values (new.id, left(new.raw_user_meta_data ->> 'display_name', 100), v_currency, v_lang);
+  insert into public.user_settings (user_id, reporting_currency) values (new.id, v_currency);
+  perform private.seed_default_categories(new.id);
+  return new;
+end $$;
+create trigger on_auth_user_created after insert on auth.users
+  for each row execute function private.on_auth_user_created();
+
+-- ---------------------------------------------------------------------------
+-- Account deletion: 30-day recovery window, then the purge job erases data.
+-- ---------------------------------------------------------------------------
+create or replace function public.request_account_deletion()
+returns timestamptz language plpgsql security definer set search_path = '' as $$
+declare v_when timestamptz := now() + interval '30 days';
+begin
+  if auth.uid() is null then raise exception using errcode = 'PM401', message = 'not_authenticated'; end if;
+  update public.profiles
+     set deletion_requested_at = now(), deletion_scheduled_for = v_when
+   where id = auth.uid();
+  insert into public.audit_logs (user_id, actor_id, action, table_name, record_id)
+  values (auth.uid(), auth.uid(), 'ACCOUNT_DELETION_REQUESTED', 'profiles', auth.uid());
+  return v_when;
+end $$;
+
+create or replace function public.cancel_account_deletion()
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is null then raise exception using errcode = 'PM401', message = 'not_authenticated'; end if;
+  update public.profiles
+     set deletion_requested_at = null, deletion_scheduled_for = null
+   where id = auth.uid() and deletion_scheduled_for > now();
+  insert into public.audit_logs (user_id, actor_id, action, table_name, record_id)
+  values (auth.uid(), auth.uid(), 'ACCOUNT_DELETION_CANCELLED', 'profiles', auth.uid());
+end $$;
+
+-- >>> 20261201000400_households.sql
+-- ============================================================================
+-- ProMoney Management — 0400 households (family sharing core)
+-- Private personal data NEVER becomes visible through household membership:
+-- household members only see rows in household-scoped tables.
+-- ============================================================================
+
+create type public.household_role as enum ('admin', 'member', 'viewer');
+
+create table public.households (
+  id            uuid primary key default gen_random_uuid(),
+  name          text not null check (char_length(name) between 1 and 80),
+  base_currency char(3) not null default 'PKR' references public.currencies(code),
+  created_by    uuid not null default auth.uid() references public.profiles(id),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1
+);
+
+create table public.household_members (
+  id           uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households(id) on delete cascade,
+  user_id      uuid not null references public.profiles(id) on delete cascade,
+  role         public.household_role not null default 'member',
+  status       text not null default 'active' check (status in ('active','left','removed')),
+  display_name text check (char_length(display_name) <= 100),
+  invited_by   uuid references public.profiles(id),
+  joined_at    timestamptz not null default now(),
+  left_at      timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  unique (household_id, user_id)
+);
+create index household_members_user_idx on public.household_members (user_id) where status = 'active';
+
+create table public.household_invitations (
+  id           uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households(id) on delete cascade,
+  email        extensions.citext not null,
+  role         public.household_role not null default 'member',
+  token_hash   text not null unique,                -- sha256(token); plaintext token is only emailed
+  invited_by   uuid not null default auth.uid() references public.profiles(id),
+  status       text not null default 'pending' check (status in ('pending','accepted','declined','revoked','expired')),
+  expires_at   timestamptz not null default now() + interval '7 days',
+  accepted_by  uuid references public.profiles(id),
+  accepted_at  timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1
+);
+create index household_invitations_email_idx on public.household_invitations (email) where status = 'pending';
+
+-- ---------------------------------------------------------------------------
+-- Membership helpers (SECURITY DEFINER to avoid RLS recursion on members).
+-- ---------------------------------------------------------------------------
+create or replace function private.household_role(p_household uuid)
+returns public.household_role language sql stable security definer set search_path = '' as $$
+  select m.role from public.household_members m
+   where m.household_id = p_household and m.user_id = auth.uid()
+     and m.status = 'active' and m.deleted_at is null
+$$;
+
+create or replace function private.is_household_member(p_household uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select private.household_role(p_household) is not null
+$$;
+
+create or replace function private.has_household_role(p_household uuid, p_roles public.household_role[])
+returns boolean language sql stable security definer set search_path = '' as $$
+  select coalesce(private.household_role(p_household) = any (p_roles), false)
+$$;
+
+create or replace function private.my_household_ids()
+returns setof uuid language sql stable security definer set search_path = '' as $$
+  select m.household_id from public.household_members m
+   where m.user_id = auth.uid() and m.status = 'active' and m.deleted_at is null
+$$;
+
+-- ---------------------------------------------------------------------------
+-- Triggers
+-- ---------------------------------------------------------------------------
+create or replace function private.tg_household_created()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  insert into public.household_members (household_id, user_id, role, invited_by)
+  values (new.id, new.created_by, 'admin', new.created_by);
+  return null;
+end $$;
+
+-- Non-admins may only leave (status active -> left). Last admin cannot leave
+-- or be demoted. Service role (auth.uid() is null) is exempt.
+create or replace function private.tg_household_member_guard()
+returns trigger language plpgsql set search_path = '' as $$
+declare v_other_admins int;
+begin
+  if auth.uid() is null or private.internal_op() then return new; end if;
+  if not private.has_household_role(old.household_id, array['admin']::public.household_role[]) then
+    if old.user_id <> auth.uid()
+       or new.role <> old.role
+       or not (old.status = 'active' and new.status = 'left')
+    then
+      raise exception using errcode = 'PM403', message = 'household_permission_denied';
+    end if;
+  end if;
+  if old.role = 'admin' and old.status = 'active' and (new.role <> 'admin' or new.status <> 'active') then
+    select count(*) into v_other_admins from public.household_members
+     where household_id = old.household_id and role = 'admin' and status = 'active'
+       and deleted_at is null and id <> old.id;
+    if v_other_admins = 0 then
+      raise exception using errcode = 'PM409', message = 'last_admin_cannot_leave';
+    end if;
+  end if;
+  if new.status <> 'active' and old.status = 'active' then new.left_at := now(); end if;
+  return new;
+end $$;
+
+call private.register_table('public.households', 'id');
+call private.register_table('public.household_members', 'household_id');
+call private.register_table('public.household_invitations', 'household_id');
+create trigger tg_50_created after insert on public.households
+  for each row execute function private.tg_household_created();
+create trigger tg_10_guard before update on public.household_members
+  for each row execute function private.tg_household_member_guard();
+
+-- ---------------------------------------------------------------------------
+-- Policies
+-- ---------------------------------------------------------------------------
+create policy households_member_select on public.households for select to authenticated
+  using (private.is_household_member(id) or created_by = (select auth.uid()));
+create policy households_insert on public.households for insert to authenticated
+  with check (created_by = (select auth.uid()));
+create policy households_admin_update on public.households for update to authenticated
+  using (private.has_household_role(id, array['admin']::public.household_role[]))
+  with check (private.has_household_role(id, array['admin']::public.household_role[]));
+
+create policy household_members_select on public.household_members for select to authenticated
+  using (private.is_household_member(household_id) or user_id = (select auth.uid()));
+create policy household_members_update on public.household_members for update to authenticated
+  using (private.has_household_role(household_id, array['admin']::public.household_role[])
+         or user_id = (select auth.uid()))
+  with check (private.has_household_role(household_id, array['admin']::public.household_role[])
+              or user_id = (select auth.uid()));
+-- No INSERT policy: members are added by the creation trigger or by
+-- accept_household_invitation().
+
+create policy household_invitations_select on public.household_invitations for select to authenticated
+  using (private.has_household_role(household_id, array['admin']::public.household_role[])
+         or email = (select auth.jwt() ->> 'email'));
+create policy household_invitations_admin_update on public.household_invitations for update to authenticated
+  using (private.has_household_role(household_id, array['admin']::public.household_role[]))
+  with check (private.has_household_role(household_id, array['admin']::public.household_role[]));
+-- No INSERT policy: use create_household_invitation() so the token is server-generated.
+
+create policy sync_changes_select on public.sync_changes for select to authenticated
+  using (scope_id = (select auth.uid()) or private.is_household_member(scope_id));
+
+-- ---------------------------------------------------------------------------
+-- RPCs
+-- ---------------------------------------------------------------------------
+
+-- Returns the plaintext token ONCE; the `v1/household-invite` Edge Function
+-- emails it. Only the sha256 hash is stored.
+create or replace function public.create_household_invitation(
+  p_household_id uuid, p_email text, p_role public.household_role default 'member')
+returns text language plpgsql security definer set search_path = '' as $$
+declare v_token text;
+begin
+  if not private.has_household_role(p_household_id, array['admin']::public.household_role[]) then
+    raise exception using errcode = 'PM403', message = 'household_permission_denied';
+  end if;
+  if p_email !~* '^[^@\s]+@[^@\s]+\.[^@\s]+$' then
+    raise exception using errcode = 'PM422', message = 'invalid_email';
+  end if;
+  v_token := encode(extensions.gen_random_bytes(32), 'hex');
+  update public.household_invitations set status = 'revoked'
+   where household_id = p_household_id and email = p_email::extensions.citext and status = 'pending';
+  insert into public.household_invitations (household_id, email, role, token_hash, invited_by)
+  values (p_household_id, p_email, p_role, encode(extensions.digest(v_token, 'sha256'), 'hex'), auth.uid());
+  return v_token;
+end $$;
+
+create or replace function public.accept_household_invitation(p_token text)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare
+  v_inv public.household_invitations;
+  v_email text := auth.jwt() ->> 'email';
+begin
+  if auth.uid() is null then raise exception using errcode = 'PM401', message = 'not_authenticated'; end if;
+  select * into v_inv from public.household_invitations
+   where token_hash = encode(extensions.digest(p_token, 'sha256'), 'hex')
+   for update;
+  if not found or v_inv.status <> 'pending' then
+    raise exception using errcode = 'PM404', message = 'invitation_not_found';
+  end if;
+  if v_inv.expires_at < now() then
+    update public.household_invitations set status = 'expired' where id = v_inv.id;
+    raise exception using errcode = 'PM410', message = 'invitation_expired';
+  end if;
+  if v_email is null or lower(v_email) <> lower(v_inv.email::text) then
+    raise exception using errcode = 'PM403', message = 'invitation_email_mismatch';
+  end if;
+
+  perform private.begin_internal_op();
+  insert into public.household_members (household_id, user_id, role, invited_by)
+  values (v_inv.household_id, auth.uid(), v_inv.role, v_inv.invited_by)
+  on conflict (household_id, user_id) do update
+    set role = excluded.role, status = 'active', left_at = null, joined_at = now();
+  perform private.end_internal_op();
+
+  update public.household_invitations
+     set status = 'accepted', accepted_by = auth.uid(), accepted_at = now()
+   where id = v_inv.id;
+  return v_inv.household_id;
+end $$;
+
+-- >>> 20261201000500_ledger.sql
+-- ============================================================================
+-- ProMoney Management — 0500 ledger
+-- accounts, categories, merchants, tags, transfers, transactions,
+-- transaction_tags, transaction_attachments, merchant_category_rules.
+--
+-- Single-ledger rule: every money movement is exactly one row in
+-- public.transactions against exactly one account. Amounts are always
+-- positive; the sign comes from `kind`. Transfers are TWO rows (out + in)
+-- linked by public.transfers and are never income or expense.
+-- Cross-user references are impossible: every FK to a user-owned row is a
+-- composite (id, user_id) FK.
+-- ============================================================================
+
+create type public.account_type as enum
+  ('cash','bank_current','bank_savings','digital_wallet','credit_card','investment','loan','other_asset','other_liability');
+create type public.txn_kind as enum
+  ('income','expense','refund','transfer_in','transfer_out','adjustment_in','adjustment_out','debt_in','debt_out');
+create type public.txn_status as enum ('posted','pending');
+create type public.payment_method as enum
+  ('cash','debit_card','credit_card','bank_transfer','digital_wallet','cheque','other');
+create type public.txn_source as enum ('manual','recurring','import','ocr','template','system');
+create type public.category_kind as enum ('income','expense');
+create type public.transfer_purpose as enum ('transfer','card_payment','savings_deposit','savings_withdrawal','cash_withdrawal','cash_deposit');
+
+-- ---------------------------------------------------------------------------
+create table public.accounts (
+  id                   uuid primary key default gen_random_uuid(),
+  user_id              uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  name                 text not null check (char_length(name) between 1 and 80),
+  type                 public.account_type not null,
+  currency_code        char(3) not null references public.currencies(code),
+  -- Signed from the owner's perspective: liabilities are negative when owed.
+  opening_balance      numeric(19,4) not null default 0,
+  opening_date         date not null default current_date,
+  institution_name     text check (char_length(institution_name) <= 100),
+  account_last4        char(4) check (account_last4 ~ '^[0-9]{4}$'),   -- never store full numbers
+  is_liability         boolean generated always as (type in ('credit_card','loan','other_liability')) stored,
+  include_in_net_worth boolean not null default true,
+  color                text,
+  icon                 text,
+  sort_order           int not null default 0,
+  notes                text check (char_length(notes) <= 2000),
+  archived_at          timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  unique (id, user_id)
+);
+create index accounts_user_idx on public.accounts (user_id) where deleted_at is null;
+
+-- ---------------------------------------------------------------------------
+create table public.categories (
+  id              uuid primary key default gen_random_uuid(),
+  user_id         uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  parent_id       uuid,
+  kind            public.category_kind not null,
+  name            text not null check (char_length(name) between 1 and 60),
+  system_key      text,                         -- e.g. 'expense.utilities.electricity'; i18n key
+  name_customized boolean not null default false,
+  icon            text,
+  color           text,
+  sort_order      int not null default 0,
+  archived_at     timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  unique (id, user_id),
+  foreign key (parent_id, user_id) references public.categories(id, user_id)
+);
+create unique index categories_name_uq on public.categories
+  (user_id, coalesce(parent_id, '00000000-0000-0000-0000-000000000000'::uuid), kind, lower(name))
+  where deleted_at is null;
+create unique index categories_system_key_uq on public.categories (user_id, system_key)
+  where system_key is not null and deleted_at is null;
+
+create or replace function private.tg_validate_category()
+returns trigger language plpgsql set search_path = '' as $$
+declare p record;
+begin
+  if new.parent_id is not null then
+    select parent_id, kind into p from public.categories where id = new.parent_id;
+    if p.parent_id is not null then
+      raise exception using errcode = 'PM422', message = 'category_depth_exceeded', detail = 'max 2 levels';
+    end if;
+    if p.kind <> new.kind then
+      raise exception using errcode = 'PM422', message = 'category_kind_mismatch';
+    end if;
+  end if;
+  if tg_op = 'UPDATE' and new.name <> old.name and new.system_key is not null then
+    new.name_customized := true;
+  end if;
+  return new;
+end $$;
+create trigger tg_10_validate before insert or update on public.categories
+  for each row execute function private.tg_validate_category();
+
+-- ---------------------------------------------------------------------------
+create table public.merchants (
+  id                  uuid primary key default gen_random_uuid(),
+  user_id             uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  name                text not null check (char_length(name) between 1 and 120),
+  normalized_name     text generated always as (lower(regexp_replace(btrim(name), '\s+', ' ', 'g'))) stored,
+  aliases             text[] not null default '{}',
+  default_category_id uuid,
+  merged_into_id      uuid,
+  website             text,
+  notes               text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  unique (id, user_id),
+  foreign key (default_category_id, user_id) references public.categories(id, user_id),
+  foreign key (merged_into_id, user_id) references public.merchants(id, user_id),
+  check (merged_into_id is null or merged_into_id <> id)
+);
+create index merchants_name_trgm_idx on public.merchants using gin (normalized_name extensions.gin_trgm_ops);
+create unique index merchants_name_uq on public.merchants (user_id, normalized_name) where deleted_at is null;
+
+-- ---------------------------------------------------------------------------
+create table public.tags (
+  id      uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  name    text not null check (char_length(name) between 1 and 40),
+  color   text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  unique (id, user_id)
+);
+create unique index tags_name_uq on public.tags (user_id, lower(name)) where deleted_at is null;
+
+-- ---------------------------------------------------------------------------
+create table public.transfers (
+  id              uuid primary key default gen_random_uuid(),
+  user_id         uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  from_account_id uuid not null,
+  to_account_id   uuid not null,
+  from_amount     numeric(19,4) not null check (from_amount > 0),   -- in from-account currency
+  to_amount       numeric(19,4) not null check (to_amount > 0),     -- in to-account currency
+  fx_rate         numeric(24,10) check (fx_rate > 0),               -- to_amount / from_amount (cross-currency only)
+  fee_amount      numeric(19,4) not null default 0 check (fee_amount >= 0), -- charged on from-account, posted as expense
+  purpose         public.transfer_purpose not null default 'transfer',
+  transfer_date   date not null,
+  description     text check (char_length(description) <= 200),
+  notes           text check (char_length(notes) <= 2000),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  unique (id, user_id),
+  foreign key (from_account_id, user_id) references public.accounts(id, user_id),
+  foreign key (to_account_id, user_id) references public.accounts(id, user_id),
+  check (from_account_id <> to_account_id)
+);
+create index transfers_user_date_idx on public.transfers (user_id, transfer_date desc);
+
+-- ---------------------------------------------------------------------------
+create table public.transactions (
+  id                uuid primary key default gen_random_uuid(),   -- client-generated UUID = idempotency key
+  user_id           uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  account_id        uuid not null,
+  kind              public.txn_kind not null,
+  status            public.txn_status not null default 'posted',
+  amount            numeric(19,4) not null check (amount > 0),              -- original amount, transaction currency
+  currency_code     char(3) not null references public.currencies(code),
+  account_amount    numeric(19,4) not null check (account_amount > 0),      -- amount in the account's currency
+  fx_rate           numeric(24,10) check (fx_rate > 0),                     -- account_amount / amount (cross-currency only)
+  signed_amount     numeric(19,4) generated always as (
+                      case when kind in ('income','refund','transfer_in','adjustment_in','debt_in')
+                           then account_amount else -account_amount end) stored,
+  txn_date          date not null,                                          -- booking date in the user's timezone
+  occurred_at       timestamptz,
+  description       text check (char_length(description) <= 200),
+  notes             text check (char_length(notes) <= 2000),
+  category_id       uuid,
+  merchant_id       uuid,
+  payment_method    public.payment_method,
+  transfer_id       uuid,
+  refund_of_id      uuid,
+  debt_id           uuid,          -- FK added in debts migration
+  debt_payment_id   uuid,          -- FK added in debts migration
+  split_group_id    uuid,          -- groups rows of one split payment (across categories/accounts)
+  recurring_rule_id uuid,          -- FK added in recurring migration
+  source            public.txn_source not null default 'manual',
+  import_hash       text,          -- normalised (date|amount|description) hash for duplicate detection
+  external_ref      text,
+  reconciled_at     timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  unique (id, user_id),
+  foreign key (account_id, user_id)   references public.accounts(id, user_id),
+  foreign key (category_id, user_id)  references public.categories(id, user_id),
+  foreign key (merchant_id, user_id)  references public.merchants(id, user_id),
+  foreign key (transfer_id, user_id)  references public.transfers(id, user_id),
+  foreign key (refund_of_id, user_id) references public.transactions(id, user_id),
+  check (kind not in ('transfer_in','transfer_out') or transfer_id is not null),
+  check (kind <> 'refund' or refund_of_id is not null),
+  check (kind not in ('debt_in','debt_out') or debt_id is not null),
+  check (kind in ('income','expense','refund') or category_id is null),
+  check (refund_of_id is null or kind = 'refund')
+);
+create index transactions_user_date_idx    on public.transactions (user_id, txn_date desc) where deleted_at is null;
+create index transactions_account_date_idx on public.transactions (account_id, txn_date desc) where deleted_at is null;
+create index transactions_category_idx     on public.transactions (category_id) where deleted_at is null;
+create index transactions_merchant_idx     on public.transactions (merchant_id) where merchant_id is not null;
+create index transactions_transfer_idx     on public.transactions (transfer_id) where transfer_id is not null;
+create index transactions_refund_of_idx    on public.transactions (refund_of_id) where refund_of_id is not null;
+create index transactions_debt_idx         on public.transactions (debt_id) where debt_id is not null;
+create index transactions_import_hash_idx  on public.transactions (user_id, import_hash) where import_hash is not null;
+create index transactions_desc_trgm_idx    on public.transactions using gin (description extensions.gin_trgm_ops);
+
+create or replace function private.tg_validate_transaction()
+returns trigger language plpgsql set search_path = '' as $$
+declare
+  a record; v_minor int; v_cat public.category_kind; o record; v_refunded numeric;
+begin
+  -- Legs of transfers / debt payments may only change through their RPCs.
+  if not private.internal_op() and (
+       new.transfer_id is not null or new.debt_payment_id is not null
+       or new.kind in ('transfer_in','transfer_out','debt_in','debt_out')
+       or (tg_op = 'UPDATE' and (old.transfer_id is not null or old.debt_payment_id is not null))) then
+    raise exception using errcode = 'PM403', message = 'use_compound_operation_api',
+      detail = 'transfer and debt legs are managed by create_transfer / delete_transfer / record_debt_payment';
+  end if;
+
+  select ac.type, ac.currency_code, ac.archived_at, ac.deleted_at into a
+    from public.accounts ac where ac.id = new.account_id and ac.user_id = new.user_id;
+  if not found then
+    raise exception using errcode = 'PM404', message = 'account_not_found';
+  end if;
+  if tg_op = 'INSERT' and (a.archived_at is not null or a.deleted_at is not null) then
+    raise exception using errcode = 'PM422', message = 'account_archived';
+  end if;
+  if tg_op = 'UPDATE' and new.account_id <> old.account_id and (a.archived_at is not null or a.deleted_at is not null) then
+    raise exception using errcode = 'PM422', message = 'account_archived';
+  end if;
+
+  -- Currency precision: reject (never silently round) amounts finer than ISO minor units.
+  select c.minor_units into v_minor from public.currencies c where c.code = new.currency_code;
+  if new.amount <> private.round_half_even(new.amount, v_minor) then
+    raise exception using errcode = 'PM422', message = 'amount_precision_exceeded',
+      detail = format('%s allows %s decimal places', new.currency_code, v_minor);
+  end if;
+
+  if new.currency_code = a.currency_code then
+    new.account_amount := coalesce(new.account_amount, new.amount);
+    if new.account_amount <> new.amount then
+      raise exception using errcode = 'PM422', message = 'account_amount_mismatch';
+    end if;
+    new.fx_rate := null;
+  else
+    if new.account_amount is null then
+      raise exception using errcode = 'PM422', message = 'fx_account_amount_required';
+    end if;
+    select c.minor_units into v_minor from public.currencies c where c.code = a.currency_code;
+    if new.account_amount <> private.round_half_even(new.account_amount, v_minor) then
+      raise exception using errcode = 'PM422', message = 'amount_precision_exceeded';
+    end if;
+    new.fx_rate := coalesce(new.fx_rate, round(new.account_amount / new.amount, 10));
+  end if;
+
+  if new.kind = 'refund' then
+    -- Lock the original so concurrent refunds cannot exceed it.
+    select t.kind, t.currency_code, t.amount, t.category_id, t.deleted_at into o
+      from public.transactions t where t.id = new.refund_of_id and t.user_id = new.user_id for update;
+    if not found or o.kind <> 'expense' or o.deleted_at is not null then
+      raise exception using errcode = 'PM422', message = 'refund_target_invalid';
+    end if;
+    if new.currency_code <> o.currency_code then
+      raise exception using errcode = 'PM422', message = 'refund_currency_mismatch';
+    end if;
+    new.category_id := coalesce(new.category_id, o.category_id);
+    if new.deleted_at is null then
+      select coalesce(sum(t.amount), 0) into v_refunded from public.transactions t
+       where t.refund_of_id = new.refund_of_id and t.kind = 'refund' and t.deleted_at is null and t.id <> new.id;
+      if v_refunded + new.amount > o.amount then
+        raise exception using errcode = 'PM422', message = 'refund_exceeds_original',
+          detail = format('original=%s already_refunded=%s requested=%s', o.amount, v_refunded, new.amount);
+      end if;
+    end if;
+  end if;
+
+  if new.category_id is not null then
+    select c.kind into v_cat from public.categories c where c.id = new.category_id and c.user_id = new.user_id;
+    if (new.kind = 'income' and v_cat <> 'income') or (new.kind in ('expense','refund') and v_cat <> 'expense') then
+      raise exception using errcode = 'PM422', message = 'category_kind_mismatch';
+    end if;
+  end if;
+
+  if tg_op = 'UPDATE' and old.deleted_at is null and new.deleted_at is not null and new.kind = 'expense'
+     and exists (select 1 from public.transactions r where r.refund_of_id = new.id and r.deleted_at is null) then
+    raise exception using errcode = 'PM409', message = 'expense_has_refunds',
+      detail = 'delete the refunds first';
+  end if;
+  return new;
+end $$;
+create trigger tg_10_validate before insert or update on public.transactions
+  for each row execute function private.tg_validate_transaction();
+
+-- Account currency cannot change once it has transactions.
+create or replace function private.tg_validate_account()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if tg_op = 'UPDATE' and new.currency_code <> old.currency_code
+     and exists (select 1 from public.transactions t where t.account_id = old.id) then
+    raise exception using errcode = 'PM409', message = 'account_currency_locked';
+  end if;
+  if tg_op = 'UPDATE' and new.type <> old.type
+     and (old.type = 'credit_card' or new.type = 'credit_card')
+     and exists (select 1 from public.transactions t where t.account_id = old.id) then
+    raise exception using errcode = 'PM409', message = 'account_type_locked';
+  end if;
+  return new;
+end $$;
+create trigger tg_10_validate before update on public.accounts
+  for each row execute function private.tg_validate_account();
+
+-- Transfers are created/edited only by create_transfer/delete_transfer.
+create or replace function private.tg_guard_transfer()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if not private.internal_op() then
+    raise exception using errcode = 'PM403', message = 'use_compound_operation_api';
+  end if;
+  return new;
+end $$;
+create trigger tg_10_guard before insert or update on public.transfers
+  for each row execute function private.tg_guard_transfer();
+
+-- ---------------------------------------------------------------------------
+create table public.transaction_tags (
+  id             uuid primary key default gen_random_uuid(),
+  user_id        uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  transaction_id uuid not null,
+  tag_id         uuid not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  foreign key (transaction_id, user_id) references public.transactions(id, user_id),
+  foreign key (tag_id, user_id) references public.tags(id, user_id)
+);
+create unique index transaction_tags_uq on public.transaction_tags (transaction_id, tag_id) where deleted_at is null;
+create index transaction_tags_tag_idx on public.transaction_tags (tag_id);
+
+-- ---------------------------------------------------------------------------
+create table public.transaction_attachments (
+  id               uuid primary key default gen_random_uuid(),
+  user_id          uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  transaction_id   uuid,                        -- null while an OCR draft is being reviewed
+  kind             text not null default 'receipt' check (kind in ('receipt','invoice','statement','other')),
+  storage_bucket   text not null default 'receipts' check (storage_bucket = 'receipts'),
+  storage_path     text not null,
+  mime_type        text not null check (mime_type in ('image/jpeg','image/png','image/webp','image/heic','application/pdf')),
+  size_bytes       int not null check (size_bytes between 1 and 10485760),
+  sha256           text check (sha256 ~ '^[0-9a-f]{64}$'),
+  ocr_status       text not null default 'none' check (ocr_status in ('none','extracted','confirmed','rejected')),
+  ocr_engine       text,                         -- 'mlkit_v2' | 'apple_vision' | 'gcv'
+  ocr_result       jsonb,                        -- {merchant:{value,confidence}, amount:{...}, date, tax, currency}
+  ocr_confirmed_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  foreign key (transaction_id, user_id) references public.transactions(id, user_id),
+  -- files live under <user_id>/... so storage RLS and row ownership agree
+  check (split_part(storage_path, '/', 1) = user_id::text),
+  -- OCR output is never attached to a saved transaction until the user reviewed it
+  check (transaction_id is null or ocr_status <> 'extracted'),
+  check ((ocr_status = 'confirmed') = (ocr_confirmed_at is not null))
+);
+create index transaction_attachments_txn_idx on public.transaction_attachments (transaction_id);
+
+-- ---------------------------------------------------------------------------
+-- Auto-categorisation rules. user_id NULL = global system rule (read-only).
+create table public.merchant_category_rules (
+  id                  uuid primary key default gen_random_uuid(),
+  user_id             uuid references public.profiles(id) on delete cascade,
+  pattern             text not null check (char_length(pattern) between 2 and 120),
+  match_type          text not null default 'contains' check (match_type in ('contains','starts_with','exact')),
+  category_id         uuid,
+  category_system_key text,
+  priority            int not null default 100,
+  source              text not null default 'user' check (source in ('system','user','learned')),
+  hit_count           int not null default 0,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  foreign key (category_id, user_id) references public.categories(id, user_id),
+  check ((user_id is null and category_system_key is not null and category_id is null)
+      or (user_id is not null and category_id is not null))
+);
+create index merchant_category_rules_user_idx on public.merchant_category_rules (user_id, priority);
+
+-- ---------------------------------------------------------------------------
+-- Registration + policies
+-- ---------------------------------------------------------------------------
+call private.register_table('public.accounts', 'user_id');
+call private.register_table('public.categories', 'user_id');
+call private.register_table('public.merchants', 'user_id');
+call private.register_table('public.tags', 'user_id');
+call private.register_table('public.transfers', 'user_id');
+call private.register_table('public.transactions', 'user_id');
+call private.register_table('public.transaction_tags', 'user_id');
+call private.register_table('public.transaction_attachments', 'user_id');
+call private.register_table('public.merchant_category_rules', 'user_id');
+
+call private.apply_owner_policies('public.accounts');
+call private.apply_owner_policies('public.categories');
+call private.apply_owner_policies('public.merchants');
+call private.apply_owner_policies('public.tags');
+call private.apply_owner_policies('public.transfers');   -- direct writes blocked by tg_10_guard; RPCs only
+call private.apply_owner_policies('public.transactions');
+call private.apply_owner_policies('public.transaction_tags');
+call private.apply_owner_policies('public.transaction_attachments');
+call private.apply_owner_policies('public.merchant_category_rules');
+create policy merchant_category_rules_global_select on public.merchant_category_rules
+  for select to authenticated using (user_id is null);
+
+-- ---------------------------------------------------------------------------
+-- Default categories (called on signup). system_key doubles as i18n key.
+-- ---------------------------------------------------------------------------
+create or replace function private.seed_default_categories(p_user uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  r record; v_parent uuid;
+begin
+  for r in
+    select * from (values
+      -- kind, parent_key, key, name, icon
+      ('income',  null, 'income.salary',        'Salary',               'briefcase'),
+      ('income',  null, 'income.freelance',     'Freelancing',          'laptop'),
+      ('income',  null, 'income.business',      'Business income',      'store'),
+      ('income',  null, 'income.rental',        'Rental income',        'home'),
+      ('income',  null, 'income.commission',    'Commission',           'percent'),
+      ('income',  null, 'income.investment',    'Investment income',    'trending-up'),
+      ('income',  null, 'income.interest',      'Interest received',    'landmark'),
+      ('income',  null, 'income.gifts',         'Gifts received',       'gift'),
+      ('income',  null, 'income.other',         'Other income',         'plus-circle'),
+      ('expense', null, 'expense.food',         'Food',                 'utensils'),
+      ('expense', 'expense.food', 'expense.food.groceries', 'Groceries',  'shopping-cart'),
+      ('expense', 'expense.food', 'expense.food.dining',    'Dining out', 'coffee'),
+      ('expense', null, 'expense.transport',    'Transport',            'car'),
+      ('expense', 'expense.transport', 'expense.transport.fuel',        'Fuel',               'fuel'),
+      ('expense', 'expense.transport', 'expense.transport.ride_hailing','Ride hailing',       'navigation'),
+      ('expense', 'expense.transport', 'expense.transport.maintenance', 'Vehicle maintenance','wrench'),
+      ('expense', null, 'expense.housing',      'Housing',              'home'),
+      ('expense', 'expense.housing', 'expense.housing.rent',        'Rent',        'key'),
+      ('expense', 'expense.housing', 'expense.housing.maintenance', 'Maintenance', 'hammer'),
+      ('expense', null, 'expense.utilities',    'Utilities',            'zap'),
+      ('expense', 'expense.utilities', 'expense.utilities.electricity', 'Electricity', 'zap'),
+      ('expense', 'expense.utilities', 'expense.utilities.gas',         'Gas',         'flame'),
+      ('expense', 'expense.utilities', 'expense.utilities.water',       'Water',       'droplet'),
+      ('expense', 'expense.utilities', 'expense.utilities.internet',    'Internet',    'wifi'),
+      ('expense', 'expense.utilities', 'expense.utilities.mobile',      'Mobile',      'smartphone'),
+      ('expense', null, 'expense.education',    'Education',            'graduation-cap'),
+      ('expense', null, 'expense.health',       'Health',               'heart-pulse'),
+      ('expense', null, 'expense.insurance',    'Insurance',            'shield'),
+      ('expense', null, 'expense.shopping',     'Shopping',             'shopping-bag'),
+      ('expense', null, 'expense.family',       'Family & household',   'users'),
+      ('expense', null, 'expense.entertainment','Entertainment',        'film'),
+      ('expense', null, 'expense.subscriptions','Subscriptions',        'repeat'),
+      ('expense', null, 'expense.travel',       'Travel',               'plane'),
+      ('expense', null, 'expense.personal_care','Personal care',        'sparkles'),
+      ('expense', null, 'expense.giving',       'Zakat, charity & gifts','hand-heart'),
+      ('expense', null, 'expense.financial',    'Financial charges',    'landmark'),
+      ('expense', 'expense.financial', 'expense.financial.bank_fees',     'Bank fees',            'receipt'),
+      ('expense', 'expense.financial', 'expense.financial.card_interest', 'Card interest & fees', 'credit-card'),
+      ('expense', 'expense.financial', 'expense.financial.loan_interest', 'Loan interest',        'percent'),
+      ('expense', 'expense.financial', 'expense.financial.taxes',         'Taxes',                'file-text'),
+      ('expense', null, 'expense.other',        'Other expenses',       'more-horizontal')
+    ) as v(kind, parent_key, key, name, icon)
+  loop
+    v_parent := null;
+    if r.parent_key is not null then
+      select id into v_parent from public.categories where user_id = p_user and system_key = r.parent_key;
+    end if;
+    insert into public.categories (user_id, parent_id, kind, name, system_key, icon)
+    values (p_user, v_parent, r.kind::public.category_kind, r.name, r.key, r.icon)
+    on conflict do nothing;
+  end loop;
+end $$;
+
+-- >>> 20261201000600_budgets.sql
+-- ============================================================================
+-- ProMoney Management — 0600 budgets
+-- Spending against a budget is always computed from the ledger
+-- (calculation-spec §5); budget_history stores per-period snapshots written
+-- by the period-close job and the alert de-duplication state.
+-- ============================================================================
+
+create type public.budget_period as enum ('weekly','monthly','annual','custom');
+
+create table public.budgets (
+  id               uuid primary key default gen_random_uuid(),
+  user_id          uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  name             text not null check (char_length(name) between 1 and 80),
+  period           public.budget_period not null default 'monthly',
+  start_date       date not null,                    -- anchor of the first period
+  end_date         date,                             -- custom periods only
+  currency_code    char(3) not null references public.currencies(code),
+  total_limit      numeric(19,4) check (total_limit > 0),   -- optional overall cap
+  rollover_enabled boolean not null default false,
+  alert_thresholds smallint[] not null default '{50,80,100}',
+  is_template      boolean not null default false,
+  status           text not null default 'active' check (status in ('active','archived')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  unique (id, user_id),
+  check (period <> 'custom' or (end_date is not null and end_date >= start_date))
+);
+create index budgets_user_idx on public.budgets (user_id) where deleted_at is null;
+
+-- A category budget on a parent category includes its subcategories.
+create table public.budget_categories (
+  id           uuid primary key default gen_random_uuid(),
+  user_id      uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  budget_id    uuid not null,
+  category_id  uuid not null,
+  limit_amount numeric(19,4) not null check (limit_amount > 0),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  foreign key (budget_id, user_id) references public.budgets(id, user_id),
+  foreign key (category_id, user_id) references public.categories(id, user_id)
+);
+create unique index budget_categories_uq on public.budget_categories (budget_id, category_id) where deleted_at is null;
+
+-- Written by the budget job (service role). category_id NULL = whole budget.
+create table public.budget_history (
+  id            uuid primary key default gen_random_uuid(),
+  user_id       uuid not null references public.profiles(id) on delete cascade,
+  budget_id     uuid not null,
+  category_id   uuid,
+  period_start  date not null,
+  period_end    date not null,
+  limit_amount  numeric(19,4) not null,
+  rollover_in   numeric(19,4) not null default 0,
+  actual_spent  numeric(19,4) not null default 0,
+  alerts_sent   smallint[] not null default '{}',     -- thresholds already notified this period
+  closed_at     timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  foreign key (budget_id, user_id) references public.budgets(id, user_id),
+  foreign key (category_id, user_id) references public.categories(id, user_id)
+);
+create unique index budget_history_period_uq on public.budget_history
+  (budget_id, coalesce(category_id, '00000000-0000-0000-0000-000000000000'::uuid), period_start);
+
+call private.register_table('public.budgets', 'user_id');
+call private.register_table('public.budget_categories', 'user_id');
+call private.register_table('public.budget_history', 'user_id', p_audit => false);
+call private.apply_owner_policies('public.budgets');
+call private.apply_owner_policies('public.budget_categories');
+call private.apply_owner_policies('public.budget_history', 'user_id', false);
+
+-- >>> 20261201000700_credit_cards.sql
+-- ============================================================================
+-- ProMoney Management — 0700 credit cards
+--
+-- A credit card IS an account (accounts.type = 'credit_card') whose balance is
+-- negative while money is owed. Consequences (calculation-spec §4):
+--   * card purchase  = ONE expense transaction on the card account
+--   * card payment   = transfer bank -> card (purpose 'card_payment'):
+--                      reduces bank balance and card outstanding, NO expense
+--   * interest/fees  = expense transactions on the card account
+-- credit_card_transactions is a server-maintained INDEX over those ledger rows
+-- (statement assignment, EMI linkage); it never carries its own amounts, so
+-- nothing can be double-counted.
+-- ============================================================================
+
+create table public.credit_cards (
+  id                           uuid primary key default gen_random_uuid(),
+  user_id                      uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  account_id                   uuid not null unique,
+  bank_name                    text not null check (char_length(bank_name) between 1 and 80),
+  card_name                    text check (char_length(card_name) <= 80),
+  network                      text check (network in ('visa','mastercard','unionpay','amex','paypak','jcb','other')),
+  last4                        char(4) check (last4 ~ '^[0-9]{4}$'),         -- never PAN, CVV or PIN
+  credit_limit                 numeric(19,4) not null check (credit_limit >= 0),
+  cash_advance_limit           numeric(19,4) check (cash_advance_limit >= 0),
+  statement_day                smallint not null check (statement_day between 1 and 31),  -- 29-31 clamp to month end
+  payment_due_days             smallint not null default 20 check (payment_due_days between 1 and 60),
+  min_payment_percent          numeric(7,4) not null default 5 check (min_payment_percent between 0 and 100),
+  min_payment_floor            numeric(19,4) not null default 0 check (min_payment_floor >= 0),
+  interest_rate_apr            numeric(9,4) check (interest_rate_apr >= 0),
+  late_payment_fee             numeric(19,4) check (late_payment_fee >= 0),
+  annual_fee                   numeric(19,4) check (annual_fee >= 0),
+  annual_fee_month             smallint check (annual_fee_month between 1 and 12),
+  include_pending_in_available boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  unique (id, user_id),
+  foreign key (account_id, user_id) references public.accounts(id, user_id)
+);
+
+create or replace function private.tg_validate_credit_card()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if (select type from public.accounts where id = new.account_id) <> 'credit_card' then
+    raise exception using errcode = 'PM422', message = 'account_not_credit_card';
+  end if;
+  return new;
+end $$;
+create trigger tg_10_validate before insert or update on public.credit_cards
+  for each row execute function private.tg_validate_credit_card();
+
+-- ---------------------------------------------------------------------------
+create table public.card_statements (
+  id                    uuid primary key default gen_random_uuid(),
+  user_id               uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  card_id               uuid not null,
+  period_start          date not null,
+  statement_date        date not null,
+  due_date              date not null,
+  -- snapshot as computed from the ledger at issue time (positive = owed)
+  opening_balance       numeric(19,4) not null default 0,
+  purchases             numeric(19,4) not null default 0,
+  cash_advances         numeric(19,4) not null default 0,
+  fees                  numeric(19,4) not null default 0,
+  interest              numeric(19,4) not null default 0,
+  refunds_credits       numeric(19,4) not null default 0,
+  payments              numeric(19,4) not null default 0,
+  emi_billed            numeric(19,4) not null default 0,
+  closing_balance       numeric(19,4) not null default 0,
+  minimum_due           numeric(19,4) not null default 0,
+  bank_reported_balance numeric(19,4),          -- what the bank's statement says (reconciliation)
+  status                text not null default 'open' check (status in ('open','issued','paid','partially_paid','overdue')),
+  paid_amount           numeric(19,4) not null default 0,
+  paid_at               timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  unique (id, user_id),
+  foreign key (card_id, user_id) references public.credit_cards(id, user_id),
+  check (statement_date >= period_start and due_date >= statement_date)
+);
+create unique index card_statements_period_uq on public.card_statements (card_id, statement_date) where deleted_at is null;
+
+-- ---------------------------------------------------------------------------
+create table public.card_installment_plans (
+  id                      uuid primary key default gen_random_uuid(),
+  user_id                 uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  card_id                 uuid not null,
+  purchase_transaction_id uuid not null,
+  principal               numeric(19,4) not null check (principal > 0),
+  rate_method             text not null default 'reducing_balance' check (rate_method in ('reducing_balance','flat')),
+  annual_rate             numeric(9,4) not null default 0 check (annual_rate >= 0),
+  tenure_months           smallint not null check (tenure_months between 1 and 120),
+  monthly_installment     numeric(19,4) not null check (monthly_installment > 0),
+  total_markup            numeric(19,4) not null default 0 check (total_markup >= 0),
+  processing_fee          numeric(19,4) not null default 0 check (processing_fee >= 0),
+  first_due_date          date not null,
+  status                  text not null default 'active' check (status in ('active','completed','settled_early','cancelled')),
+  settled_at              timestamptz,
+  settlement_amount       numeric(19,4),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  unique (id, user_id),
+  foreign key (card_id, user_id) references public.credit_cards(id, user_id),
+  foreign key (purchase_transaction_id, user_id) references public.transactions(id, user_id)
+);
+create unique index card_installment_plans_purchase_uq on public.card_installment_plans (purchase_transaction_id)
+  where deleted_at is null and status <> 'cancelled';
+
+create table public.card_installments (
+  id                    uuid primary key default gen_random_uuid(),
+  user_id               uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  plan_id               uuid not null,
+  seq_no                smallint not null check (seq_no >= 1),
+  due_date              date not null,
+  principal_component   numeric(19,4) not null check (principal_component >= 0),
+  markup_component      numeric(19,4) not null check (markup_component >= 0),
+  amount                numeric(19,4) generated always as (principal_component + markup_component) stored,
+  status                text not null default 'scheduled' check (status in ('scheduled','billed','paid','cancelled')),
+  statement_id          uuid,
+  markup_transaction_id uuid,        -- expense posted for the markup when billed
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  unique (plan_id, seq_no),
+  foreign key (plan_id, user_id) references public.card_installment_plans(id, user_id),
+  foreign key (statement_id, user_id) references public.card_statements(id, user_id),
+  foreign key (markup_transaction_id, user_id) references public.transactions(id, user_id)
+);
+create index card_installments_due_idx on public.card_installments (user_id, due_date) where status = 'scheduled';
+
+-- ---------------------------------------------------------------------------
+create table public.credit_card_transactions (
+  id                  uuid primary key default gen_random_uuid(),
+  user_id             uuid not null references public.profiles(id) on delete cascade,
+  card_id             uuid not null,
+  transaction_id      uuid not null unique,
+  entry_type          text not null check (entry_type in
+                        ('purchase','refund','payment','fee','interest','cash_advance','credit','adjustment')),
+  posted_date         date not null,
+  statement_id        uuid,
+  installment_plan_id uuid,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  foreign key (card_id, user_id) references public.credit_cards(id, user_id),
+  foreign key (transaction_id, user_id) references public.transactions(id, user_id),
+  foreign key (statement_id, user_id) references public.card_statements(id, user_id),
+  foreign key (installment_plan_id, user_id) references public.card_installment_plans(id, user_id)
+);
+create index credit_card_transactions_card_idx on public.credit_card_transactions (card_id, posted_date);
+
+-- Keeps credit_card_transactions in step with ledger rows on card accounts.
+create or replace function private.tg_index_card_transaction()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  v_card uuid; v_key text; v_type text;
+begin
+  select cc.id into v_card from public.credit_cards cc
+   where cc.account_id = new.account_id and cc.deleted_at is null;
+  if v_card is null then
+    -- moved off a card account
+    if tg_op = 'UPDATE' then
+      update public.credit_card_transactions set deleted_at = now()
+       where transaction_id = new.id and deleted_at is null;
+    end if;
+    return null;
+  end if;
+
+  select c.system_key into v_key from public.categories c where c.id = new.category_id;
+  v_type := case
+    when new.kind = 'expense' and v_key = 'expense.financial.card_interest' then 'interest'
+    when new.kind = 'expense' and v_key = 'expense.financial.bank_fees'     then 'fee'
+    when new.kind = 'expense'      then 'purchase'
+    when new.kind = 'refund'       then 'refund'
+    when new.kind = 'transfer_in'  then 'payment'
+    when new.kind = 'transfer_out' then 'cash_advance'
+    when new.kind = 'income'       then 'credit'
+    else 'adjustment' end;
+
+  insert into public.credit_card_transactions (user_id, card_id, transaction_id, entry_type, posted_date, deleted_at)
+  values (new.user_id, v_card, new.id, v_type, new.txn_date, new.deleted_at)
+  on conflict (transaction_id) do update
+    set card_id = excluded.card_id, entry_type = excluded.entry_type,
+        posted_date = excluded.posted_date, deleted_at = excluded.deleted_at;
+  return null;
+end $$;
+create trigger tg_50_index_card after insert or update on public.transactions
+  for each row execute function private.tg_index_card_transaction();
+
+call private.register_table('public.credit_cards', 'user_id');
+call private.register_table('public.card_statements', 'user_id');
+call private.register_table('public.card_installment_plans', 'user_id');
+call private.register_table('public.card_installments', 'user_id');
+call private.register_table('public.credit_card_transactions', 'user_id', p_audit => false);
+call private.apply_owner_policies('public.credit_cards');
+call private.apply_owner_policies('public.card_statements');
+call private.apply_owner_policies('public.card_installment_plans');
+call private.apply_owner_policies('public.card_installments');
+call private.apply_owner_policies('public.credit_card_transactions', 'user_id', false);  -- server-maintained
+
+-- >>> 20261201000800_debts_savings.sql
+-- ============================================================================
+-- ProMoney Management — 0800 personal debts & loans, savings, emergency fund
+--
+-- Debt accounting (calculation-spec §6):
+--   * money borrowed in / lent out  -> debt_in / debt_out ledger rows (not income/expense)
+--   * repayment principal           -> debt_out (borrowed) / debt_in (lent) ledger row
+--   * repayment interest            -> expense 'Loan interest' (borrowed) / income 'Interest received' (lent)
+--   * charges (late fees etc.)      -> expense (borrowed) / income (lent)
+-- Savings goals are EARMARKS, not accounts: contributions do not change net
+-- worth unless they are linked to a real transfer between accounts.
+-- ============================================================================
+
+create table public.debts (
+  id                  uuid primary key default gen_random_uuid(),
+  user_id             uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  direction           text not null check (direction in ('borrowed','lent')),
+  debt_type           text not null default 'personal' check (debt_type in ('personal','family','friend','bank_loan','employer_advance','other')),
+  counterparty_name   text not null check (char_length(counterparty_name) between 1 and 120),
+  counterparty_phone  text,
+  counterparty_email  text,
+  currency_code       char(3) not null references public.currencies(code),
+  principal           numeric(19,4) not null check (principal > 0),
+  start_date          date not null,
+  due_date            date,
+  interest_method     text not null default 'none' check (interest_method in ('none','simple','reducing_balance','flat')),
+  annual_rate         numeric(9,4) not null default 0 check (annual_rate >= 0),
+  tenure_months       smallint check (tenure_months between 1 and 480),
+  first_due_date      date,
+  allocation_order    text not null default 'interest_first' check (allocation_order in ('interest_first','principal_first')),
+  linked_account_id   uuid,
+  status              text not null default 'active' check (status in ('active','settled','written_off')),
+  settled_at          timestamptz,
+  notes               text check (char_length(notes) <= 2000),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  unique (id, user_id),
+  foreign key (linked_account_id, user_id) references public.accounts(id, user_id),
+  check (interest_method not in ('reducing_balance','flat') or (tenure_months is not null and first_due_date is not null)),
+  check (interest_method <> 'none' or annual_rate = 0)
+);
+create index debts_user_idx on public.debts (user_id, status) where deleted_at is null;
+
+-- Installment schedule (generated by generate_debt_schedule()).
+create table public.debt_schedule (
+  id            uuid primary key default gen_random_uuid(),
+  user_id       uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  debt_id       uuid not null,
+  seq_no        smallint not null check (seq_no >= 1),
+  due_date      date not null,
+  principal_due numeric(19,4) not null check (principal_due >= 0),
+  interest_due  numeric(19,4) not null check (interest_due >= 0),
+  total_due     numeric(19,4) generated always as (principal_due + interest_due) stored,
+  status        text not null default 'due' check (status in ('due','partially_paid','paid','waived')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  foreign key (debt_id, user_id) references public.debts(id, user_id)
+);
+create unique index debt_schedule_uq on public.debt_schedule (debt_id, seq_no) where deleted_at is null;
+
+create table public.debt_charges (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  debt_id     uuid not null,
+  charge_date date not null,
+  amount      numeric(19,4) not null check (amount > 0),
+  description text check (char_length(description) <= 200),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  foreign key (debt_id, user_id) references public.debts(id, user_id)
+);
+
+create table public.debt_payments (
+  id                  uuid primary key default gen_random_uuid(),
+  user_id             uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  debt_id             uuid not null,
+  payment_date        date not null,
+  amount              numeric(19,4) not null check (amount > 0),
+  principal_portion   numeric(19,4) not null default 0 check (principal_portion >= 0),
+  interest_portion    numeric(19,4) not null default 0 check (interest_portion >= 0),
+  charges_portion     numeric(19,4) not null default 0 check (charges_portion >= 0),
+  account_id          uuid,                   -- null = recorded without a money movement
+  is_early_settlement boolean not null default false,
+  notes               text check (char_length(notes) <= 2000),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  unique (id, user_id),
+  foreign key (debt_id, user_id) references public.debts(id, user_id),
+  foreign key (account_id, user_id) references public.accounts(id, user_id),
+  check (principal_portion + interest_portion + charges_portion = amount)
+);
+create index debt_payments_debt_idx on public.debt_payments (debt_id, payment_date);
+
+create or replace function private.tg_guard_debt_payment()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if not private.internal_op() then
+    raise exception using errcode = 'PM403', message = 'use_compound_operation_api',
+      detail = 'debt payments are recorded with record_debt_payment()';
+  end if;
+  return new;
+end $$;
+create trigger tg_10_guard before insert or update on public.debt_payments
+  for each row execute function private.tg_guard_debt_payment();
+
+alter table public.transactions
+  add foreign key (debt_id, user_id) references public.debts(id, user_id),
+  add foreign key (debt_payment_id, user_id) references public.debt_payments(id, user_id);
+
+-- ---------------------------------------------------------------------------
+create table public.savings_goals (
+  id                uuid primary key default gen_random_uuid(),
+  user_id           uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  name              text not null check (char_length(name) between 1 and 80),
+  goal_type         text not null default 'general' check (goal_type in
+                      ('general','emergency','travel','house','car','education','wedding','hajj_umrah','retirement','other')),
+  currency_code     char(3) not null references public.currencies(code),
+  target_amount     numeric(19,4) not null check (target_amount > 0),
+  opening_amount    numeric(19,4) not null default 0 check (opening_amount >= 0),
+  target_date       date,
+  monthly_target    numeric(19,4) check (monthly_target > 0),
+  linked_account_id uuid,
+  priority          smallint not null default 3 check (priority between 1 and 5),
+  icon              text,
+  color             text,
+  status            text not null default 'active' check (status in ('active','achieved','paused','archived')),
+  achieved_at       timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  unique (id, user_id),
+  foreign key (linked_account_id, user_id) references public.accounts(id, user_id)
+);
+
+create table public.savings_contributions (
+  id                uuid primary key default gen_random_uuid(),
+  user_id           uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  goal_id           uuid not null,
+  kind              text not null check (kind in ('contribution','withdrawal')),
+  amount            numeric(19,4) not null check (amount > 0),
+  contribution_date date not null,
+  transfer_id       uuid,
+  notes             text check (char_length(notes) <= 2000),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  foreign key (goal_id, user_id) references public.savings_goals(id, user_id),
+  foreign key (transfer_id, user_id) references public.transfers(id, user_id)
+);
+create index savings_contributions_goal_idx on public.savings_contributions (goal_id, contribution_date);
+
+-- Withdrawals may not take a goal below zero (goal row locked against races).
+create or replace function private.tg_validate_savings_contribution()
+returns trigger language plpgsql set search_path = '' as $$
+declare v_balance numeric;
+begin
+  perform 1 from public.savings_goals where id = new.goal_id for update;
+  select g.opening_amount
+         + coalesce(sum(case when c.kind = 'contribution' then c.amount else -c.amount end)
+                    filter (where c.deleted_at is null and c.id <> new.id), 0)
+    into v_balance
+    from public.savings_goals g left join public.savings_contributions c on c.goal_id = g.id
+   where g.id = new.goal_id group by g.opening_amount;
+  if new.deleted_at is null and new.kind = 'withdrawal' and new.amount > v_balance then
+    raise exception using errcode = 'PM422', message = 'withdrawal_exceeds_goal_balance',
+      detail = format('balance=%s requested=%s', v_balance, new.amount);
+  end if;
+  return new;
+end $$;
+create trigger tg_10_validate before insert or update on public.savings_contributions
+  for each row execute function private.tg_validate_savings_contribution();
+
+create table public.emergency_funds (
+  id                     uuid primary key default gen_random_uuid(),
+  user_id                uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  savings_goal_id        uuid not null,
+  target_months          numeric(4,1) not null default 6 check (target_months between 1 and 24),
+  expense_basis          text not null default 'avg_3m' check (expense_basis in ('avg_3m','avg_6m','manual')),
+  manual_monthly_expense numeric(19,4) check (manual_monthly_expense > 0),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  foreign key (savings_goal_id, user_id) references public.savings_goals(id, user_id),
+  check (expense_basis <> 'manual' or manual_monthly_expense is not null)
+);
+create unique index emergency_funds_user_uq on public.emergency_funds (user_id) where deleted_at is null;
+
+call private.register_table('public.debts', 'user_id');
+call private.register_table('public.debt_schedule', 'user_id');
+call private.register_table('public.debt_charges', 'user_id');
+call private.register_table('public.debt_payments', 'user_id');
+call private.register_table('public.savings_goals', 'user_id');
+call private.register_table('public.savings_contributions', 'user_id');
+call private.register_table('public.emergency_funds', 'user_id');
+call private.apply_owner_policies('public.debts');
+call private.apply_owner_policies('public.debt_schedule');
+call private.apply_owner_policies('public.debt_charges');
+call private.apply_owner_policies('public.debt_payments');     -- direct writes blocked by guard trigger
+call private.apply_owner_policies('public.savings_goals');
+call private.apply_owner_policies('public.savings_contributions');
+call private.apply_owner_policies('public.emergency_funds');
+
+-- >>> 20261201000900_recurring_bills.sql
+-- ============================================================================
+-- ProMoney Management — 0900 recurring rules, bills, subscriptions,
+-- reminders, notification log.
+-- Occurrences are materialised in recurring_instances with a unique
+-- (rule_id, scheduled_date) key so the hourly processor is idempotent.
+-- ============================================================================
+
+create type public.recurring_frequency as enum
+  ('daily','weekly','biweekly','monthly','quarterly','annual','custom');
+
+create table public.recurring_rules (
+  id               uuid primary key default gen_random_uuid(),
+  user_id          uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  name             text not null check (char_length(name) between 1 and 80),
+  rule_type        text not null default 'transaction' check (rule_type in
+                     ('transaction','expected_income','bill','subscription','savings','reminder')),
+  frequency        public.recurring_frequency not null,
+  interval_count   smallint not null default 1 check (interval_count between 1 and 365),
+  interval_unit    text check (interval_unit in ('day','week','month','year')),   -- custom only
+  day_of_month     smallint check (day_of_month between 1 and 31),              -- 29-31 clamp to month end
+  weekday          smallint check (weekday between 1 and 7),                     -- ISO weekday
+  start_date       date not null,
+  end_date         date,
+  max_occurrences  int check (max_occurrences > 0),
+  timezone         text not null default 'Asia/Karachi',
+  auto_post        boolean not null default false,   -- true: create the transaction; false: remind + await confirmation
+  -- transaction template
+  kind             public.txn_kind,
+  account_id       uuid,
+  amount           numeric(19,4) check (amount > 0),
+  currency_code    char(3) references public.currencies(code),
+  category_id      uuid,
+  merchant_id      uuid,
+  description      text check (char_length(description) <= 200),
+  payment_method   public.payment_method,
+  -- lifecycle
+  status           text not null default 'active' check (status in ('active','paused','cancelled','completed')),
+  paused_until     date,
+  next_occurrence  date,
+  last_generated   date,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  unique (id, user_id),
+  foreign key (account_id, user_id)  references public.accounts(id, user_id),
+  foreign key (category_id, user_id) references public.categories(id, user_id),
+  foreign key (merchant_id, user_id) references public.merchants(id, user_id),
+  check (frequency <> 'custom' or interval_unit is not null),
+  check (end_date is null or end_date >= start_date),
+  check (kind is null or kind in ('income','expense')),
+  check (rule_type = 'reminder' or (kind is not null and amount is not null and currency_code is not null)),
+  check (not auto_post or account_id is not null)
+);
+create index recurring_rules_next_idx on public.recurring_rules (next_occurrence) where status = 'active' and deleted_at is null;
+
+create table public.recurring_instances (
+  id             uuid primary key default gen_random_uuid(),
+  user_id        uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  rule_id        uuid not null,
+  scheduled_date date not null,
+  status         text not null default 'upcoming' check (status in ('upcoming','due','posted','paid','skipped','overdue','cancelled')),
+  amount         numeric(19,4) check (amount > 0),   -- override for this occurrence (variable bills)
+  transaction_id uuid,
+  is_exception   boolean not null default false,
+  notes          text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  unique (rule_id, scheduled_date),
+  foreign key (rule_id, user_id) references public.recurring_rules(id, user_id),
+  foreign key (transaction_id, user_id) references public.transactions(id, user_id)
+);
+create index recurring_instances_due_idx on public.recurring_instances (user_id, scheduled_date) where status in ('upcoming','due','overdue');
+
+alter table public.transactions
+  add foreign key (recurring_rule_id, user_id) references public.recurring_rules(id, user_id);
+
+-- ---------------------------------------------------------------------------
+create table public.bills (
+  id                uuid primary key default gen_random_uuid(),
+  user_id           uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  name              text not null check (char_length(name) between 1 and 80),
+  bill_type         text not null default 'other' check (bill_type in
+                      ('electricity','gas','water','rent','school_fee','insurance','internet','mobile','tv_cable',
+                       'maintenance','tax','loan','other')),
+  merchant_id       uuid,
+  consumer_ref      text check (char_length(consumer_ref) <= 60),   -- utility consumer / reference number
+  expected_amount   numeric(19,4) check (expected_amount > 0),      -- null = variable amount
+  currency_code     char(3) not null references public.currencies(code),
+  account_id        uuid,
+  category_id       uuid,
+  recurring_rule_id uuid not null unique,
+  reminder_days     smallint[] not null default '{7,1}',
+  status            text not null default 'active' check (status in ('active','paused','archived')),
+  notes             text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  foreign key (merchant_id, user_id) references public.merchants(id, user_id),
+  foreign key (account_id, user_id) references public.accounts(id, user_id),
+  foreign key (category_id, user_id) references public.categories(id, user_id),
+  foreign key (recurring_rule_id, user_id) references public.recurring_rules(id, user_id)
+);
+
+create table public.subscriptions (
+  id                uuid primary key default gen_random_uuid(),
+  user_id           uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  name              text not null check (char_length(name) between 1 and 80),
+  service_category  text not null default 'other' check (service_category in
+                      ('streaming','music','software','cloud','news','fitness','membership','gaming','education','other')),
+  merchant_id       uuid,
+  amount            numeric(19,4) not null check (amount > 0),
+  currency_code     char(3) not null references public.currencies(code),
+  account_id        uuid,
+  category_id       uuid,
+  recurring_rule_id uuid not null unique,
+  trial_ends_on     date,
+  reminder_days     smallint[] not null default '{7,1}',
+  status            text not null default 'active' check (status in ('trial','active','paused','cancelled')),
+  cancelled_at      timestamptz,
+  website           text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  unique (id, user_id),
+  foreign key (merchant_id, user_id) references public.merchants(id, user_id),
+  foreign key (account_id, user_id) references public.accounts(id, user_id),
+  foreign key (category_id, user_id) references public.categories(id, user_id),
+  foreign key (recurring_rule_id, user_id) references public.recurring_rules(id, user_id)
+);
+
+create table public.subscription_price_history (
+  id              uuid primary key default gen_random_uuid(),
+  user_id         uuid not null references public.profiles(id) on delete cascade,
+  subscription_id uuid not null,
+  effective_date  date not null default current_date,
+  old_amount      numeric(19,4) not null,
+  new_amount      numeric(19,4) not null,
+  currency_code   char(3) not null references public.currencies(code),
+  source          text not null default 'manual' check (source in ('manual','detected')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  foreign key (subscription_id, user_id) references public.subscriptions(id, user_id)
+);
+
+create or replace function private.tg_subscription_price_change()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if new.amount <> old.amount or new.currency_code <> old.currency_code then
+    insert into public.subscription_price_history (user_id, subscription_id, old_amount, new_amount, currency_code)
+    values (new.user_id, new.id, old.amount, new.amount, new.currency_code);
+  end if;
+  return null;
+end $$;
+create trigger tg_50_price_history after update on public.subscriptions
+  for each row execute function private.tg_subscription_price_change();
+
+-- ---------------------------------------------------------------------------
+create table public.reminders (
+  id                uuid primary key default gen_random_uuid(),
+  user_id           uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  source_type       text not null check (source_type in
+                      ('bill','subscription','card_payment','card_statement','debt_installment','emi','savings_goal','salary','custom')),
+  source_id         uuid,
+  title             text not null check (char_length(title) between 1 and 120),
+  body              text check (char_length(body) <= 500),
+  remind_at         timestamptz not null,
+  recurring_rule_id uuid,
+  channels          text[] not null default '{push,in_app}',
+  deep_link         text,
+  status            text not null default 'scheduled' check (status in ('scheduled','sent','dismissed','snoozed','cancelled')),
+  snoozed_until     timestamptz,
+  sent_at           timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  foreign key (recurring_rule_id, user_id) references public.recurring_rules(id, user_id),
+  check (channels <@ array['push','in_app','email']::text[])
+);
+create index reminders_dispatch_idx on public.reminders (remind_at) where status in ('scheduled','snoozed') and deleted_at is null;
+
+-- Notification centre + delivery log (retained 30 days, purged by cron).
+create table public.notification_log (
+  id                  uuid primary key default gen_random_uuid(),
+  user_id             uuid not null references public.profiles(id) on delete cascade,
+  device_id           uuid,
+  reminder_id         uuid references public.reminders(id) on delete set null,
+  notification_type   text not null,
+  channel             text not null check (channel in ('push','in_app','email','web_push')),
+  title               text not null,
+  body                text,
+  deep_link           text,
+  data                jsonb,
+  status              text not null default 'queued' check (status in ('queued','sent','delivered','failed','read')),
+  provider_message_id text,
+  error               text,
+  sent_at             timestamptz,
+  read_at             timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1
+);
+create index notification_log_user_idx on public.notification_log (user_id, created_at desc);
+
+call private.register_table('public.recurring_rules', 'user_id');
+call private.register_table('public.recurring_instances', 'user_id');
+call private.register_table('public.bills', 'user_id');
+call private.register_table('public.subscriptions', 'user_id');
+call private.register_table('public.subscription_price_history', 'user_id');
+call private.register_table('public.reminders', 'user_id');
+call private.register_table('public.notification_log', 'user_id', p_audit => false);
+call private.apply_owner_policies('public.recurring_rules');
+call private.apply_owner_policies('public.recurring_instances');
+call private.apply_owner_policies('public.bills');
+call private.apply_owner_policies('public.subscriptions');
+call private.apply_owner_policies('public.subscription_price_history', 'user_id', false);
+call private.apply_owner_policies('public.reminders');
+call private.apply_owner_policies('public.notification_log', 'user_id', false);
+create policy notification_log_mark_read on public.notification_log for update to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+revoke update on public.notification_log from authenticated;
+grant update (read_at, status, version) on public.notification_log to authenticated;
+
+-- >>> 20261201001000_household_sharing.sql
+-- ============================================================================
+-- ProMoney Management — 1000 household sharing
+-- shared_expenses are COPIES of the facts a payer chooses to share (amount,
+-- date, description, label). They may point at the payer's own private
+-- transaction, but other members can never read that transaction: RLS on
+-- public.transactions is owner-only.
+-- ============================================================================
+
+create table public.shared_expenses (
+  id                    uuid primary key default gen_random_uuid(),
+  household_id          uuid not null references public.households(id) on delete cascade,
+  created_by            uuid not null default auth.uid() references public.profiles(id),
+  paid_by               uuid not null references public.profiles(id),
+  entry_type            text not null default 'expense' check (entry_type in ('expense','settlement','contribution')),
+  description           text not null check (char_length(description) between 1 and 200),
+  amount                numeric(19,4) not null check (amount > 0),
+  currency_code         char(3) not null references public.currencies(code),
+  expense_date          date not null,
+  category_label        text check (char_length(category_label) <= 60),
+  split_method          text not null default 'equal' check (split_method in ('equal','percentage','amount','assigned','pooled')),
+  source_transaction_id uuid,
+  notes                 text check (char_length(notes) <= 2000),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  -- may only reference the creator's own transaction
+  foreign key (source_transaction_id, created_by) references public.transactions(id, user_id)
+);
+create index shared_expenses_household_idx on public.shared_expenses (household_id, expense_date desc) where deleted_at is null;
+
+create table public.shared_expense_splits (
+  id                uuid primary key default gen_random_uuid(),
+  household_id      uuid not null references public.households(id) on delete cascade,
+  shared_expense_id uuid not null references public.shared_expenses(id) on delete cascade,
+  user_id           uuid not null references public.profiles(id),
+  share_amount      numeric(19,4) not null check (share_amount >= 0),
+  share_percent     numeric(7,4) check (share_percent between 0 and 100),
+  settled_amount    numeric(19,4) not null default 0 check (settled_amount >= 0),
+  settled_at        timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  check (settled_amount <= share_amount)
+);
+create unique index shared_expense_splits_uq on public.shared_expense_splits (shared_expense_id, user_id) where deleted_at is null;
+
+create table public.shared_budgets (
+  id               uuid primary key default gen_random_uuid(),
+  household_id     uuid not null references public.households(id) on delete cascade,
+  created_by       uuid not null default auth.uid() references public.profiles(id),
+  name             text not null check (char_length(name) between 1 and 80),
+  period           public.budget_period not null default 'monthly',
+  start_date       date not null,
+  end_date         date,
+  currency_code    char(3) not null references public.currencies(code),
+  limit_amount     numeric(19,4) not null check (limit_amount > 0),
+  category_labels  text[] not null default '{}',     -- empty = all shared expenses
+  rollover_enabled boolean not null default false,
+  alert_thresholds smallint[] not null default '{50,80,100}',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  check (period <> 'custom' or (end_date is not null and end_date >= start_date))
+);
+
+-- ---------------------------------------------------------------------------
+create or replace function private.is_active_member(p_household uuid, p_user uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.household_members
+                  where household_id = p_household and user_id = p_user
+                    and status = 'active' and deleted_at is null)
+$$;
+
+create or replace function private.can_edit_shared_expense(p_expense uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from public.shared_expenses e
+     where e.id = p_expense
+       and (private.has_household_role(e.household_id, array['admin']::public.household_role[])
+            or (e.created_by = auth.uid()
+                and private.has_household_role(e.household_id, array['admin','member']::public.household_role[]))))
+$$;
+
+create or replace function private.tg_validate_shared_expense()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if not private.is_active_member(new.household_id, new.paid_by) then
+    raise exception using errcode = 'PM422', message = 'payer_not_household_member';
+  end if;
+  return new;
+end $$;
+create trigger tg_10_validate before insert or update on public.shared_expenses
+  for each row execute function private.tg_validate_shared_expense();
+
+create or replace function private.tg_validate_split()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if (select household_id from public.shared_expenses where id = new.shared_expense_id) <> new.household_id then
+    raise exception using errcode = 'PM422', message = 'split_household_mismatch';
+  end if;
+  if not private.is_active_member(new.household_id, new.user_id) then
+    raise exception using errcode = 'PM422', message = 'split_user_not_member';
+  end if;
+  return new;
+end $$;
+create trigger tg_10_validate before insert or update on public.shared_expense_splits
+  for each row execute function private.tg_validate_split();
+
+-- Deferred (commit-time) check: active splits must add up to the expense amount.
+create or replace function private.tg_check_split_total()
+returns trigger language plpgsql set search_path = '' as $$
+declare v_expense uuid; v_amount numeric; v_sum numeric; v_n int;
+begin
+  v_expense := coalesce(new.shared_expense_id, old.shared_expense_id);
+  select amount into v_amount from public.shared_expenses where id = v_expense and deleted_at is null;
+  if v_amount is null then return null; end if;
+  select coalesce(sum(share_amount), 0), count(*) into v_sum, v_n
+    from public.shared_expense_splits where shared_expense_id = v_expense and deleted_at is null;
+  if v_n > 0 and v_sum <> v_amount then
+    raise exception using errcode = 'PM422', message = 'split_total_mismatch',
+      detail = format('expense=%s splits=%s', v_amount, v_sum);
+  end if;
+  return null;
+end $$;
+create constraint trigger tg_98_split_total after insert or update on public.shared_expense_splits
+  deferrable initially deferred for each row execute function private.tg_check_split_total();
+
+call private.register_table('public.shared_expenses', 'household_id');
+call private.register_table('public.shared_expense_splits', 'household_id');
+call private.register_table('public.shared_budgets', 'household_id');
+
+create policy shared_expenses_select on public.shared_expenses for select to authenticated
+  using (private.is_household_member(household_id));
+create policy shared_expenses_insert on public.shared_expenses for insert to authenticated
+  with check (created_by = (select auth.uid())
+              and private.has_household_role(household_id, array['admin','member']::public.household_role[]));
+create policy shared_expenses_update on public.shared_expenses for update to authenticated
+  using (private.can_edit_shared_expense(id)) with check (private.can_edit_shared_expense(id));
+
+create policy shared_expense_splits_select on public.shared_expense_splits for select to authenticated
+  using (private.is_household_member(household_id));
+create policy shared_expense_splits_insert on public.shared_expense_splits for insert to authenticated
+  with check (private.can_edit_shared_expense(shared_expense_id));
+create policy shared_expense_splits_update on public.shared_expense_splits for update to authenticated
+  using (private.can_edit_shared_expense(shared_expense_id) or user_id = (select auth.uid()))
+  with check (private.can_edit_shared_expense(shared_expense_id) or user_id = (select auth.uid()));
+
+create policy shared_budgets_select on public.shared_budgets for select to authenticated
+  using (private.is_household_member(household_id));
+create policy shared_budgets_admin_insert on public.shared_budgets for insert to authenticated
+  with check (created_by = (select auth.uid())
+              and private.has_household_role(household_id, array['admin']::public.household_role[]));
+create policy shared_budgets_admin_update on public.shared_budgets for update to authenticated
+  using (private.has_household_role(household_id, array['admin']::public.household_role[]))
+  with check (private.has_household_role(household_id, array['admin']::public.household_role[]));
+
+-- >>> 20261201001100_platform.sql
+-- ============================================================================
+-- ProMoney Management — 1100 platform
+-- sync_queue (server idempotency journal), sync_metadata (per-device cursor),
+-- sync_conflicts, user_data_exports, documents (vault), ai_insights,
+-- webhooks, webhook_deliveries.
+-- ============================================================================
+
+-- Server-side journal of compound operations received from client sync queues.
+-- (user_id, idempotency_key) is unique: a replayed operation returns the
+-- stored response instead of writing twice. Purged after 30 days.
+create table public.sync_queue (
+  id              uuid primary key default gen_random_uuid(),
+  user_id         uuid not null references public.profiles(id) on delete cascade,
+  device_id       uuid,
+  idempotency_key uuid not null,
+  operation       text not null,
+  request_hash    text,
+  status          text not null default 'applied' check (status in ('applied','rejected')),
+  response        jsonb,
+  created_at      timestamptz not null default now(),
+  unique (user_id, idempotency_key)
+);
+alter table public.sync_queue enable row level security;
+create policy sync_queue_owner_select on public.sync_queue for select to authenticated
+  using (user_id = (select auth.uid()));
+
+create table public.sync_metadata (
+  id                  uuid primary key default gen_random_uuid(),
+  user_id             uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  device_id           uuid not null,
+  last_pull_seq       bigint not null default 0,
+  last_pull_at        timestamptz,
+  last_push_at        timestamptz,
+  last_full_resync_at timestamptz,
+  pending_ops         int not null default 0,      -- reported by the client
+  last_error          text,
+  client_schema       int not null default 1,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  unique (user_id, device_id),
+  foreign key (device_id, user_id) references public.user_devices(id, user_id)
+);
+call private.register_table('public.sync_metadata', 'user_id', p_audit => false, p_sync => false);
+call private.apply_owner_policies('public.sync_metadata');
+
+-- Conflicts that could not be merged automatically (docs/architecture/offline-sync-design.md §6).
+create table public.sync_conflicts (
+  id                 uuid primary key default gen_random_uuid(),
+  user_id            uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  device_id          uuid,
+  table_name         text not null,
+  row_id             uuid not null,
+  base_version       int not null,
+  server_version     int not null,
+  client_payload     jsonb not null,
+  server_payload     jsonb not null,
+  conflicting_fields text[] not null,
+  reason             text not null check (reason in ('financial_field_conflict','stale_edit_over_24h','deleted_on_server','other')),
+  resolution         text not null default 'pending' check (resolution in ('pending','kept_server','kept_client','merged')),
+  resolved_at        timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1
+);
+create index sync_conflicts_pending_idx on public.sync_conflicts (user_id) where resolution = 'pending';
+call private.register_table('public.sync_conflicts', 'user_id');
+call private.apply_owner_policies('public.sync_conflicts');
+
+-- ---------------------------------------------------------------------------
+create table public.user_data_exports (
+  id           uuid primary key default gen_random_uuid(),
+  user_id      uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  export_type  text not null check (export_type in ('full_json','full_pdf','encrypted_backup','report')),
+  format       text not null check (format in ('json','pdf','zip','xlsx','csv')),
+  params       jsonb not null default '{}',
+  status       text not null default 'requested' check (status in ('requested','processing','ready','failed','expired')),
+  storage_path text,
+  file_size    bigint,
+  sha256       text,
+  started_at   timestamptz,
+  completed_at timestamptz,
+  expires_at   timestamptz,
+  error        text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1
+);
+create index user_data_exports_queue_idx on public.user_data_exports (status, created_at) where status in ('requested','processing');
+call private.register_table('public.user_data_exports', 'user_id');
+call private.apply_owner_policies('public.user_data_exports', 'user_id', false);
+create policy user_data_exports_request on public.user_data_exports for insert to authenticated
+  with check (user_id = (select auth.uid()) and status = 'requested');
+
+-- ---------------------------------------------------------------------------
+create table public.documents (
+  id                 uuid primary key default gen_random_uuid(),
+  user_id            uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  title              text not null check (char_length(title) between 1 and 120),
+  doc_type           text not null default 'other' check (doc_type in
+                       ('id_document','tax','insurance','property','vehicle','bank','loan','warranty','receipt','education','medical','other')),
+  storage_bucket     text not null default 'documents' check (storage_bucket = 'documents'),
+  storage_path       text not null,
+  mime_type          text not null,
+  size_bytes         int not null check (size_bytes between 1 and 26214400),
+  sha256             text check (sha256 ~ '^[0-9a-f]{64}$'),
+  tags               text[] not null default '{}',
+  issued_on          date,
+  expires_on         date,
+  linked_entity_type text,
+  linked_entity_id   uuid,
+  notes              text check (char_length(notes) <= 2000),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1,
+  check (split_part(storage_path, '/', 1) = user_id::text)
+);
+create index documents_user_idx on public.documents (user_id, created_at desc) where deleted_at is null;
+call private.register_table('public.documents', 'user_id');
+call private.apply_owner_policies('public.documents');
+
+-- ---------------------------------------------------------------------------
+-- AI output. ALWAYS labelled; never rendered as a balance (PRD §9.O).
+create table public.ai_insights (
+  id           uuid primary key default gen_random_uuid(),
+  user_id      uuid not null references public.profiles(id) on delete cascade,
+  insight_type text not null check (insight_type in
+                 ('spending_trend','unusual_spending','budget_recommendation','savings_opportunity',
+                  'debt_projection','cash_flow_warning','monthly_summary','subscription_analysis')),
+  label        text not null check (label in ('estimate','insight')),
+  severity     text not null default 'info' check (severity in ('info','warning','critical')),
+  period_start date,
+  period_end   date,
+  title        text not null,
+  body         text not null,
+  data         jsonb not null default '{}',
+  generator    text not null check (generator in ('rules','statistics','llm')),
+  model        text,
+  input_hash   text,
+  generated_at timestamptz not null default now(),
+  expires_at   timestamptz,
+  dismissed_at timestamptz,
+  feedback     text check (feedback in ('helpful','not_helpful')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1
+);
+create index ai_insights_user_idx on public.ai_insights (user_id, generated_at desc) where dismissed_at is null;
+call private.register_table('public.ai_insights', 'user_id', p_audit => false);
+call private.apply_owner_policies('public.ai_insights', 'user_id', false);
+create policy ai_insights_feedback on public.ai_insights for update to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+revoke update on public.ai_insights from authenticated;
+grant update (dismissed_at, feedback, version) on public.ai_insights to authenticated;
+
+-- ---------------------------------------------------------------------------
+create table public.webhooks (
+  id                   uuid primary key default gen_random_uuid(),
+  user_id              uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  url                  text not null check (url ~ '^https://[^/\s]+' and char_length(url) <= 500),
+  description          text check (char_length(description) <= 200),
+  events               text[] not null check (array_length(events, 1) > 0 and events <@ array[
+                         'transaction.created','budget.exceeded','bill.due','debt.reminder']::text[]),
+  secret_vault_id      uuid,          -- Supabase Vault secret id; provisioned by v1/webhooks, never readable by clients
+  active               boolean not null default true,
+  consecutive_failures int not null default 0,
+  disabled_reason      text,
+  last_success_at      timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  version    int not null default 1
+);
+call private.register_table('public.webhooks', 'user_id', p_sync => false);   -- column-restricted; fetched directly
+call private.apply_owner_policies('public.webhooks');
+revoke insert, update on public.webhooks from authenticated;
+grant insert (id, user_id, url, description, events, active) on public.webhooks to authenticated;
+grant update (url, description, events, active, deleted_at, version) on public.webhooks to authenticated;
+revoke select on public.webhooks from authenticated;
+grant select (id, user_id, url, description, events, active, consecutive_failures, disabled_reason,
+              last_success_at, created_at, updated_at, deleted_at, version) on public.webhooks to authenticated;
+
+create table public.webhook_deliveries (
+  id              uuid primary key default gen_random_uuid(),
+  user_id         uuid not null references public.profiles(id) on delete cascade,
+  webhook_id      uuid not null references public.webhooks(id) on delete cascade,
+  event_id        uuid not null,
+  event_type      text not null,
+  payload         jsonb not null,
+  attempt         smallint not null default 1 check (attempt between 1 and 3),
+  status          text not null default 'pending' check (status in ('pending','succeeded','failed','abandoned')),
+  response_status int,
+  duration_ms     int,
+  error           text,
+  next_attempt_at timestamptz,
+  delivered_at    timestamptz,
+  created_at      timestamptz not null default now(),
+  unique (webhook_id, event_id, attempt)
+);
+create index webhook_deliveries_retry_idx on public.webhook_deliveries (next_attempt_at) where status = 'failed';
+alter table public.webhook_deliveries enable row level security;
+create policy webhook_deliveries_owner_select on public.webhook_deliveries for select to authenticated
+  using (user_id = (select auth.uid()));
+
+-- ---------------------------------------------------------------------------
+-- Retention housekeeping (scheduled daily by 1400_scheduled_jobs where pg_cron exists).
+create or replace function private.purge_expired_data()
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  delete from public.notification_log where created_at < now() - interval '30 days';
+  delete from public.sync_queue      where created_at < now() - interval '30 days';
+  delete from public.audit_logs      where created_at < now() - interval '2 years';
+  update public.household_invitations set status = 'expired'
+   where status = 'pending' and expires_at < now();
+  update public.user_data_exports set status = 'expired'
+   where status = 'ready' and expires_at < now();
+end $$;
+
+
+-- >>> 20261201001200_finance_engine.sql
+-- ============================================================================
+-- ProMoney Management — 1200 finance engine
+-- Server-side implementation of shared/financial-specs/calculation-spec.md.
+-- Every function here has a twin in shared/financial-specs/reference (TS) and
+-- both are checked against shared/financial-specs/vectors/*.json.
+-- ============================================================================
+
+-- §7 Amortisation (reducing balance EMI or flat markup). Exact arithmetic:
+-- the annual rate (max 4 dp) is scaled to an integer so (1+r)^n is computed
+-- with exact integer powers; the only rounding is half-even to p_places.
+create or replace function private.amortization_schedule(
+  p_principal numeric, p_annual_rate numeric, p_months int, p_first_due date,
+  p_places int, p_method text default 'reducing_balance')
+returns table (seq_no int, due_date date, opening_balance numeric, installment numeric,
+               interest numeric, principal numeric, closing_balance numeric)
+language plpgsql immutable set search_path = '' as $$
+declare
+  r4   numeric := p_annual_rate * 10000;        -- rate in 1/10000 of a percent
+  base numeric := 12000000;                     -- 1200 (months*percent) * 10000
+  a numeric := 1; b numeric := 1;
+  v_emi numeric; v_bal numeric := p_principal; v_int numeric; v_prin numeric;
+  v_markup numeric; v_markup_each numeric; v_prin_each numeric; v_markup_left numeric;
+  i int;
+begin
+  if p_months < 1 or p_principal <= 0 or p_annual_rate < 0 then
+    raise exception using errcode = 'PM422', message = 'invalid_amortization_input';
+  end if;
+  if r4 <> trunc(r4) then
+    raise exception using errcode = 'PM422', message = 'rate_precision_exceeded', detail = 'max 4 decimal places';
+  end if;
+
+  if p_method = 'flat' then
+    v_markup      := private.div_round_half_even(p_principal * p_annual_rate * p_months, 1200, p_places);
+    v_markup_each := private.div_round_half_even(v_markup, p_months, p_places);
+    v_prin_each   := private.div_round_half_even(p_principal, p_months, p_places);
+    v_markup_left := v_markup;
+    for i in 1..p_months loop
+      if i = p_months then v_prin := v_bal; v_int := v_markup_left;
+      else v_prin := v_prin_each; v_int := v_markup_each; end if;
+      seq_no := i; due_date := private.add_months_clamped(p_first_due, i - 1);
+      opening_balance := v_bal; interest := v_int; principal := v_prin;
+      installment := v_prin + v_int; closing_balance := v_bal - v_prin;
+      return next;
+      v_bal := v_bal - v_prin; v_markup_left := v_markup_left - v_int;
+    end loop;
+    return;
+  elsif p_method <> 'reducing_balance' then
+    raise exception using errcode = 'PM422', message = 'unknown_amortization_method';
+  end if;
+
+  if r4 = 0 then
+    v_emi := private.div_round_half_even(p_principal, p_months, p_places);
+  else
+    for i in 1..p_months loop a := a * (base + r4); b := b * base; end loop;
+    v_emi := private.div_round_half_even(p_principal * r4 * a, base * (a - b), p_places);
+  end if;
+
+  for i in 1..p_months loop
+    v_int := private.div_round_half_even(v_bal * r4, base, p_places);
+    if i = p_months then v_prin := v_bal;
+    else v_prin := least(v_emi - v_int, v_bal); end if;
+    seq_no := i; due_date := private.add_months_clamped(p_first_due, i - 1);
+    opening_balance := v_bal; interest := v_int; principal := v_prin;
+    installment := v_prin + v_int; closing_balance := v_bal - v_prin;
+    return next;
+    v_bal := v_bal - v_prin;
+  end loop;
+end $$;
+
+-- §6.3 Simple interest, Actual/365 fixed, accrued on outstanding principal
+-- between principal-changing events; one exact rounding at the end.
+create or replace function private.simple_interest_accrued(p_debt uuid, p_as_of date)
+returns numeric language plpgsql stable set search_path = '' as $$
+declare
+  d record; p record; v_bal numeric; v_from date; v_num numeric := 0; v_places int;
+begin
+  select dt.principal, dt.start_date, dt.annual_rate, dt.currency_code into d
+    from public.debts dt where dt.id = p_debt;
+  if d is null or d.annual_rate = 0 or p_as_of <= d.start_date then return 0; end if;
+  select minor_units into v_places from public.currencies where code = d.currency_code;
+  v_bal := d.principal; v_from := d.start_date;
+  for p in select payment_date, principal_portion from public.debt_payments
+            where debt_id = p_debt and deleted_at is null and payment_date <= p_as_of
+            order by payment_date, created_at loop
+    if p.payment_date > v_from then
+      v_num := v_num + v_bal * d.annual_rate * (p.payment_date - v_from);
+      v_from := p.payment_date;
+    end if;
+    v_bal := v_bal - p.principal_portion;
+  end loop;
+  v_num := v_num + v_bal * d.annual_rate * (p_as_of - v_from);
+  return private.div_round_half_even(v_num, 36500, v_places);   -- rate% /100 * days/365
+end $$;
+
+-- Interest owed to date (before payments) for any interest method.
+create or replace function private.debt_interest_to_date(p_debt uuid, p_as_of date)
+returns numeric language sql stable set search_path = '' as $$
+  select case d.interest_method
+           when 'none'   then 0::numeric
+           when 'simple' then private.simple_interest_accrued(d.id, p_as_of)
+           else coalesce((select sum(s.interest_due) from public.debt_schedule s
+                           where s.debt_id = d.id and s.deleted_at is null and s.due_date <= p_as_of), 0)
+         end
+    from public.debts d where d.id = p_debt
+$$;
+
+-- ---------------------------------------------------------------------------
+-- Views (security_invoker: the caller's RLS applies)
+-- ---------------------------------------------------------------------------
+
+-- §3.1 Account balance = opening + Σ signed posted transactions dated on/after
+-- the opening date (earlier rows are history already inside the opening balance).
+create view public.account_balances with (security_invoker = true) as
+select a.id as account_id, a.user_id, a.name, a.type, a.currency_code, a.is_liability,
+       a.include_in_net_worth, a.archived_at,
+       a.opening_balance
+         + coalesce(sum(t.signed_amount) filter (where t.status = 'posted'), 0) as balance,
+       coalesce(sum(t.account_amount) filter (where t.status = 'pending' and t.signed_amount < 0), 0) as pending_outflows,
+       max(t.txn_date) as last_txn_date
+  from public.accounts a
+  left join public.transactions t
+         on t.account_id = a.id and t.deleted_at is null and t.txn_date >= a.opening_date
+ where a.deleted_at is null
+ group by a.id;
+
+-- §4 Credit card position.
+create view public.credit_card_summary with (security_invoker = true) as
+select cc.id as card_id, cc.user_id, cc.account_id, cc.bank_name, cc.card_name, cc.last4,
+       ab.currency_code, cc.credit_limit,
+       greatest(-ab.balance, 0) as outstanding,
+       greatest(ab.balance, 0)  as credit_balance,
+       ab.pending_outflows      as pending_charges,
+       cc.credit_limit - greatest(-ab.balance, 0)
+         - case when cc.include_pending_in_available then ab.pending_outflows else 0 end as available_credit,
+       case when cc.credit_limit > 0
+            then round(greatest(-ab.balance, 0) * 100 / cc.credit_limit, 2) end as utilization_pct
+  from public.credit_cards cc
+  join public.account_balances ab on ab.account_id = cc.account_id
+ where cc.deleted_at is null;
+
+-- §6 Debt position.
+create view public.debt_balances with (security_invoker = true) as
+select d.id as debt_id, d.user_id, d.direction, d.counterparty_name, d.currency_code, d.principal,
+       d.principal - coalesce(p.principal_paid, 0)                                   as principal_outstanding,
+       private.debt_interest_to_date(d.id, current_date)                             as interest_to_date,
+       coalesce(p.interest_paid, 0)                                                  as interest_paid,
+       greatest(private.debt_interest_to_date(d.id, current_date) - coalesce(p.interest_paid, 0), 0) as interest_outstanding,
+       coalesce(c.charges_total, 0) - coalesce(p.charges_paid, 0)                    as charges_outstanding,
+       (d.principal - coalesce(p.principal_paid, 0))
+         + greatest(private.debt_interest_to_date(d.id, current_date) - coalesce(p.interest_paid, 0), 0)
+         + coalesce(c.charges_total, 0) - coalesce(p.charges_paid, 0)                as total_outstanding,
+       d.status
+  from public.debts d
+  left join lateral (select sum(principal_portion) principal_paid, sum(interest_portion) interest_paid,
+                            sum(charges_portion) charges_paid
+                       from public.debt_payments where debt_id = d.id and deleted_at is null) p on true
+  left join lateral (select sum(amount) charges_total from public.debt_charges
+                      where debt_id = d.id and deleted_at is null) c on true
+ where d.deleted_at is null;
+
+-- ---------------------------------------------------------------------------
+-- Reporting functions (security invoker)
+-- ---------------------------------------------------------------------------
+
+-- §3.2 Cash flow. Transfers, adjustments and debt principal are excluded.
+-- Refunds reduce expenses. Grouped by account currency (no conversion here).
+create or replace function public.cash_flow_summary(p_from date, p_to date)
+returns table (currency_code char(3), income numeric, expenses numeric, refunds numeric,
+               net_expenses numeric, net_cash_flow numeric)
+language sql stable set search_path = '' as $$
+  select a.currency_code,
+         coalesce(sum(t.account_amount) filter (where t.kind = 'income'), 0),
+         coalesce(sum(t.account_amount) filter (where t.kind = 'expense'), 0),
+         coalesce(sum(t.account_amount) filter (where t.kind = 'refund'), 0),
+         coalesce(sum(t.account_amount) filter (where t.kind = 'expense'), 0)
+           - coalesce(sum(t.account_amount) filter (where t.kind = 'refund'), 0),
+         coalesce(sum(t.account_amount) filter (where t.kind = 'income'), 0)
+           - coalesce(sum(t.account_amount) filter (where t.kind = 'expense'), 0)
+           + coalesce(sum(t.account_amount) filter (where t.kind = 'refund'), 0)
+    from public.transactions t
+    join public.accounts a on a.id = t.account_id
+   where t.user_id = auth.uid() and t.deleted_at is null and t.status = 'posted'
+     and t.txn_date between p_from and p_to
+     and t.kind in ('income','expense','refund')
+   group by a.currency_code
+$$;
+
+-- §3.3 Net worth in a reporting currency as of a date. Each component is
+-- converted with the historical rate for p_as_of and rounded half-even to the
+-- reporting currency; components without a known rate are listed, not guessed.
+create or replace function public.net_worth(p_currency char(3), p_as_of date default current_date)
+returns table (assets numeric, liabilities numeric, net_worth numeric, missing_rates text[], stale_rates boolean)
+language plpgsql stable set search_path = '' as $$
+declare
+  v_places int; r record; fx record;
+  v_assets numeric := 0; v_liab numeric := 0; v_missing text[] := '{}'; v_stale boolean := false; v_conv numeric;
+begin
+  select minor_units into v_places from public.currencies where code = p_currency;
+  for r in
+    -- accounts
+    select a.currency_code as cur,
+           a.opening_balance + coalesce(sum(t.signed_amount), 0) as amt
+      from public.accounts a
+      left join public.transactions t on t.account_id = a.id and t.deleted_at is null
+            and t.status = 'posted' and t.txn_date >= a.opening_date and t.txn_date <= p_as_of
+     where a.user_id = auth.uid() and a.deleted_at is null and a.include_in_net_worth
+     group by a.id
+    union all
+    -- personal debts: lent = receivable (+), borrowed = payable (-)
+    select d.currency_code,
+           case when d.direction = 'lent' then 1 else -1 end
+             * (d.principal - coalesce((select sum(principal_portion) from public.debt_payments
+                                         where debt_id = d.id and deleted_at is null and payment_date <= p_as_of), 0))
+      from public.debts d
+     where d.user_id = auth.uid() and d.deleted_at is null and d.status = 'active'
+  loop
+    select * into fx from public.fx_rate(r.cur, p_currency, p_as_of);
+    if fx.rate is null then
+      v_missing := array_append(v_missing, r.cur::text);
+      continue;
+    end if;
+    v_stale := v_stale or fx.is_stale;
+    v_conv := private.round_half_even(r.amt * fx.rate, v_places);
+    if v_conv >= 0 then v_assets := v_assets + v_conv; else v_liab := v_liab - v_conv; end if;
+  end loop;
+  return query select v_assets, v_liab, v_assets - v_liab,
+                      (select array_agg(distinct m) from unnest(v_missing) m), v_stale;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- Compound-operation RPCs (security invoker; RLS applies). Client supplies all
+-- ids so offline-created rows keep their identity; replays are no-ops.
+-- ---------------------------------------------------------------------------
+
+-- Transfer between own accounts. purpose 'card_payment' = paying a credit card
+-- bill: reduces bank balance and card outstanding, creates NO expense.
+create or replace function public.create_transfer(
+  p_id uuid, p_from_account uuid, p_to_account uuid, p_from_amount numeric, p_date date,
+  p_to_amount numeric default null, p_purpose public.transfer_purpose default 'transfer',
+  p_description text default null, p_fee_amount numeric default 0,
+  p_out_txn_id uuid default null, p_in_txn_id uuid default null, p_fee_txn_id uuid default null,
+  p_notes text default null)
+returns jsonb language plpgsql set search_path = '' as $$
+declare
+  f record; t record; v_to numeric; v_out uuid; v_in uuid; v_fee uuid; v_fee_cat uuid;
+begin
+  if auth.uid() is null then raise exception using errcode = 'PM401', message = 'not_authenticated'; end if;
+  if exists (select 1 from public.transfers where id = p_id) then
+    return jsonb_build_object('transfer_id', p_id, 'replayed', true);
+  end if;
+
+  select id, type, currency_code into f from public.accounts where id = p_from_account and user_id = auth.uid() and deleted_at is null;
+  select id, type, currency_code into t from public.accounts where id = p_to_account   and user_id = auth.uid() and deleted_at is null;
+  if f.id is null or t.id is null then raise exception using errcode = 'PM404', message = 'account_not_found'; end if;
+
+  if f.currency_code = t.currency_code then
+    v_to := coalesce(p_to_amount, p_from_amount);
+    if v_to <> p_from_amount then
+      raise exception using errcode = 'PM422', message = 'same_currency_amount_mismatch';
+    end if;
+  else
+    if p_to_amount is null then raise exception using errcode = 'PM422', message = 'fx_to_amount_required'; end if;
+    v_to := p_to_amount;
+  end if;
+  if p_purpose = 'card_payment' and t.type <> 'credit_card' then
+    raise exception using errcode = 'PM422', message = 'card_payment_target_not_card';
+  end if;
+
+  v_out := coalesce(p_out_txn_id, gen_random_uuid());
+  v_in  := coalesce(p_in_txn_id,  gen_random_uuid());
+
+  perform private.begin_internal_op();
+  insert into public.transfers (id, user_id, from_account_id, to_account_id, from_amount, to_amount, fx_rate,
+                                fee_amount, purpose, transfer_date, description, notes)
+  values (p_id, auth.uid(), p_from_account, p_to_account, p_from_amount, v_to,
+          case when f.currency_code <> t.currency_code then round(v_to / p_from_amount, 10) end,
+          coalesce(p_fee_amount, 0), p_purpose, p_date, p_description, p_notes);
+  insert into public.transactions (id, user_id, account_id, kind, amount, currency_code, account_amount, txn_date, description, transfer_id)
+  values (v_out, auth.uid(), p_from_account, 'transfer_out', p_from_amount, f.currency_code, p_from_amount, p_date, p_description, p_id);
+  insert into public.transactions (id, user_id, account_id, kind, amount, currency_code, account_amount, txn_date, description, transfer_id)
+  values (v_in, auth.uid(), p_to_account, 'transfer_in', v_to, t.currency_code, v_to, p_date, p_description, p_id);
+  if coalesce(p_fee_amount, 0) > 0 then
+    select id into v_fee_cat from public.categories where user_id = auth.uid() and system_key = 'expense.financial.bank_fees';
+    v_fee := coalesce(p_fee_txn_id, gen_random_uuid());
+    insert into public.transactions (id, user_id, account_id, kind, amount, currency_code, account_amount, txn_date,
+                                     description, category_id, transfer_id)
+    values (v_fee, auth.uid(), p_from_account, 'expense', p_fee_amount, f.currency_code, p_fee_amount, p_date,
+            coalesce(p_description, 'Transfer fee'), v_fee_cat, p_id);
+  end if;
+  perform private.end_internal_op();
+
+  return jsonb_build_object('transfer_id', p_id, 'out_transaction_id', v_out, 'in_transaction_id', v_in,
+                            'fee_transaction_id', v_fee, 'replayed', false);
+end $$;
+
+create or replace function public.delete_transfer(p_id uuid, p_version int)
+returns void language plpgsql set search_path = '' as $$
+begin
+  perform private.begin_internal_op();
+  update public.transfers set deleted_at = now(), version = p_version
+   where id = p_id and user_id = auth.uid() and deleted_at is null;
+  if not found then
+    perform private.end_internal_op();
+    raise exception using errcode = 'PM404', message = 'transfer_not_found';
+  end if;
+  update public.transactions set deleted_at = now()
+   where transfer_id = p_id and user_id = auth.uid() and deleted_at is null;
+  perform private.end_internal_op();
+end $$;
+
+-- Debt repayment / collection with interest-first (default) or principal-first
+-- allocation (calculation-spec §6.4). Portions may be supplied explicitly.
+create or replace function public.record_debt_payment(
+  p_payment_id uuid, p_debt_id uuid, p_amount numeric, p_payment_date date,
+  p_account_id uuid default null,
+  p_principal numeric default null, p_interest numeric default null, p_charges numeric default null,
+  p_is_early_settlement boolean default false, p_notes text default null,
+  p_principal_txn_id uuid default null, p_interest_txn_id uuid default null, p_charges_txn_id uuid default null)
+returns jsonb language plpgsql set search_path = '' as $$
+declare
+  d record; a record; v_paid record; v_places int;
+  v_prin_out numeric; v_int_out numeric; v_chg_out numeric; v_rest numeric;
+  v_p numeric; v_i numeric; v_c numeric; v_cat uuid; v_cat_key text;
+begin
+  if auth.uid() is null then raise exception using errcode = 'PM401', message = 'not_authenticated'; end if;
+  if exists (select 1 from public.debt_payments where id = p_payment_id) then
+    return jsonb_build_object('payment_id', p_payment_id, 'replayed', true);
+  end if;
+
+  select * into d from public.debts where id = p_debt_id and user_id = auth.uid() and deleted_at is null for update;
+  if d.id is null then raise exception using errcode = 'PM404', message = 'debt_not_found'; end if;
+  if d.status <> 'active' then raise exception using errcode = 'PM409', message = 'debt_not_active'; end if;
+  select minor_units into v_places from public.currencies where code = d.currency_code;
+  if p_amount <= 0 or p_amount <> private.round_half_even(p_amount, v_places) then
+    raise exception using errcode = 'PM422', message = 'invalid_amount';
+  end if;
+
+  select coalesce(sum(principal_portion), 0) pp, coalesce(sum(interest_portion), 0) ip, coalesce(sum(charges_portion), 0) cp
+    into v_paid from public.debt_payments where debt_id = d.id and deleted_at is null;
+  v_prin_out := d.principal - v_paid.pp;
+  v_int_out  := greatest(private.debt_interest_to_date(d.id, p_payment_date) - v_paid.ip, 0);
+  v_chg_out  := coalesce((select sum(amount) from public.debt_charges where debt_id = d.id and deleted_at is null), 0) - v_paid.cp;
+
+  if p_principal is null and p_interest is null and p_charges is null then
+    v_rest := p_amount;
+    if d.allocation_order = 'interest_first' then
+      v_c := least(v_rest, v_chg_out);  v_rest := v_rest - v_c;
+      v_i := least(v_rest, v_int_out);  v_rest := v_rest - v_i;
+      v_p := least(v_rest, v_prin_out); v_rest := v_rest - v_p;
+    else
+      v_p := least(v_rest, v_prin_out); v_rest := v_rest - v_p;
+      v_i := least(v_rest, v_int_out);  v_rest := v_rest - v_i;
+      v_c := least(v_rest, v_chg_out);  v_rest := v_rest - v_c;
+    end if;
+    if v_rest > 0 then
+      raise exception using errcode = 'PM422', message = 'payment_exceeds_outstanding',
+        detail = format('excess=%s', v_rest);
+    end if;
+  else
+    v_p := coalesce(p_principal, 0); v_i := coalesce(p_interest, 0); v_c := coalesce(p_charges, 0);
+    if v_p + v_i + v_c <> p_amount then
+      raise exception using errcode = 'PM422', message = 'portions_do_not_sum_to_amount';
+    end if;
+    if v_p > v_prin_out then
+      raise exception using errcode = 'PM422', message = 'principal_exceeds_outstanding';
+    end if;
+  end if;
+
+  if p_account_id is not null then
+    select id, currency_code into a from public.accounts
+     where id = p_account_id and user_id = auth.uid() and deleted_at is null;
+    if a.id is null then raise exception using errcode = 'PM404', message = 'account_not_found'; end if;
+    if a.currency_code <> d.currency_code then
+      raise exception using errcode = 'PM422', message = 'debt_account_currency_mismatch';
+    end if;
+  end if;
+
+  perform private.begin_internal_op();
+  insert into public.debt_payments (id, user_id, debt_id, payment_date, amount, principal_portion, interest_portion,
+                                    charges_portion, account_id, is_early_settlement, notes)
+  values (p_payment_id, auth.uid(), d.id, p_payment_date, p_amount, v_p, v_i, v_c, p_account_id, p_is_early_settlement, p_notes);
+
+  if p_account_id is not null then
+    if v_p > 0 then
+      insert into public.transactions (id, user_id, account_id, kind, amount, currency_code, account_amount, txn_date,
+                                       description, debt_id, debt_payment_id)
+      values (coalesce(p_principal_txn_id, gen_random_uuid()), auth.uid(), p_account_id,
+              case when d.direction = 'borrowed' then 'debt_out' else 'debt_in' end::public.txn_kind,
+              v_p, d.currency_code, v_p, p_payment_date,
+              format('%s principal — %s', case when d.direction = 'borrowed' then 'Loan repayment' else 'Loan collection' end,
+                     d.counterparty_name), d.id, p_payment_id);
+    end if;
+    if v_i + v_c > 0 then
+      v_cat_key := case when d.direction = 'borrowed' then 'expense.financial.loan_interest' else 'income.interest' end;
+      select id into v_cat from public.categories where user_id = auth.uid() and system_key = v_cat_key;
+    end if;
+    if v_i > 0 then
+      insert into public.transactions (id, user_id, account_id, kind, amount, currency_code, account_amount, txn_date,
+                                       description, category_id, debt_id, debt_payment_id)
+      values (coalesce(p_interest_txn_id, gen_random_uuid()), auth.uid(), p_account_id,
+              case when d.direction = 'borrowed' then 'expense' else 'income' end::public.txn_kind,
+              v_i, d.currency_code, v_i, p_payment_date, format('Interest — %s', d.counterparty_name), v_cat, d.id, p_payment_id);
+    end if;
+    if v_c > 0 then
+      insert into public.transactions (id, user_id, account_id, kind, amount, currency_code, account_amount, txn_date,
+                                       description, category_id, debt_id, debt_payment_id)
+      values (coalesce(p_charges_txn_id, gen_random_uuid()), auth.uid(), p_account_id,
+              case when d.direction = 'borrowed' then 'expense' else 'income' end::public.txn_kind,
+              v_c, d.currency_code, v_c, p_payment_date, format('Charges — %s', d.counterparty_name), v_cat, d.id, p_payment_id);
+    end if;
+  end if;
+
+  if v_prin_out - v_p = 0 and v_int_out - v_i <= 0 and v_chg_out - v_c <= 0 then
+    update public.debts set status = 'settled', settled_at = now() where id = d.id;
+  end if;
+  perform private.end_internal_op();
+
+  return jsonb_build_object('payment_id', p_payment_id, 'principal_portion', v_p, 'interest_portion', v_i,
+                            'charges_portion', v_c, 'principal_outstanding', v_prin_out - v_p, 'replayed', false);
+end $$;
+
+-- Generates the installment schedule for reducing_balance / flat debts.
+create or replace function public.generate_debt_schedule(p_debt_id uuid)
+returns int language plpgsql set search_path = '' as $$
+declare d record; v_places int; v_n int;
+begin
+  select * into d from public.debts where id = p_debt_id and user_id = auth.uid() and deleted_at is null for update;
+  if d.id is null then raise exception using errcode = 'PM404', message = 'debt_not_found'; end if;
+  if d.interest_method not in ('reducing_balance','flat') then
+    raise exception using errcode = 'PM422', message = 'debt_has_no_schedule';
+  end if;
+  if exists (select 1 from public.debt_payments where debt_id = d.id and deleted_at is null) then
+    raise exception using errcode = 'PM409', message = 'debt_has_payments';
+  end if;
+  select minor_units into v_places from public.currencies where code = d.currency_code;
+  update public.debt_schedule set deleted_at = now() where debt_id = d.id and deleted_at is null;
+  insert into public.debt_schedule (user_id, debt_id, seq_no, due_date, principal_due, interest_due)
+  select auth.uid(), d.id, s.seq_no, s.due_date, s.principal, s.interest
+    from private.amortization_schedule(d.principal, d.annual_rate, d.tenure_months, d.first_due_date,
+                                       v_places, d.interest_method) s;
+  get diagnostics v_n = row_count;
+  return v_n;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- Sync pull (docs/architecture/offline-sync-design.md §4). One cursor per
+-- scope: the user's own scope (p_scope null) or a household id.
+-- ---------------------------------------------------------------------------
+create or replace function public.sync_pull(p_cursor bigint default 0, p_limit int default 500, p_scope uuid default null)
+returns jsonb language plpgsql stable set search_path = '' as $$
+declare
+  v_scope uuid := coalesce(p_scope, auth.uid());
+  r record; v_row jsonb; v_rows jsonb := '[]'::jsonb; v_next bigint := p_cursor; v_n int := 0;
+begin
+  if auth.uid() is null then raise exception using errcode = 'PM401', message = 'not_authenticated'; end if;
+  if v_scope <> auth.uid() and not private.is_household_member(v_scope) then
+    raise exception using errcode = 'PM403', message = 'scope_not_accessible';
+  end if;
+  p_limit := least(greatest(p_limit, 1), 1000);
+  for r in select c.table_name, c.row_id, c.seq from public.sync_changes c
+            where c.scope_id = v_scope and c.seq > p_cursor
+            order by c.seq limit p_limit + 1 loop
+    v_n := v_n + 1;
+    exit when v_n > p_limit;
+    execute format('select to_jsonb(t) from public.%I t where t.id = $1', r.table_name) into v_row using r.row_id;
+    if v_row is not null then
+      v_rows := v_rows || jsonb_build_array(jsonb_build_object('table', r.table_name, 'seq', r.seq, 'row', v_row));
+    end if;
+    v_next := r.seq;
+  end loop;
+  return jsonb_build_object(
+    'scope', v_scope, 'changes', v_rows, 'next_cursor', v_next, 'has_more', v_n > p_limit,
+    'households', coalesce((select jsonb_agg(h) from private.my_household_ids() h), '[]'::jsonb),
+    'server_time', now());
+end $$;
+
+-- >>> 20261201001300_storage.sql
+-- ============================================================================
+-- ProMoney Management — 1300 storage buckets & policies
+-- Object keys are always "<user_id>/<...>" so ownership is checkable by path.
+-- Private buckets are read through signed URLs (1 hour expiry).
+-- Users never hard-delete receipts/documents directly: the row is
+-- soft-deleted and the purge job removes the object after 30 days.
+-- ============================================================================
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types) values
+  ('receipts',  'receipts',  false, 10485760, array['image/jpeg','image/png','image/webp','image/heic','application/pdf']),
+  ('documents', 'documents', false, 26214400, array['image/jpeg','image/png','image/webp','image/heic','application/pdf',
+                                                    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                                                    'application/vnd.openxmlformats-officedocument.wordprocessingml.document']),
+  ('avatars',   'avatars',   true,  5242880,  array['image/jpeg','image/png','image/webp']),
+  ('exports',   'exports',   false, 104857600, null)
+on conflict (id) do update set public = excluded.public, file_size_limit = excluded.file_size_limit,
+                               allowed_mime_types = excluded.allowed_mime_types;
+
+create policy "receipts: owner read"   on storage.objects for select to authenticated
+  using (bucket_id = 'receipts'  and (storage.foldername(name))[1] = (select auth.uid()::text));
+create policy "receipts: owner upload" on storage.objects for insert to authenticated
+  with check (bucket_id = 'receipts' and (storage.foldername(name))[1] = (select auth.uid()::text));
+
+create policy "documents: owner read"   on storage.objects for select to authenticated
+  using (bucket_id = 'documents' and (storage.foldername(name))[1] = (select auth.uid()::text));
+create policy "documents: owner upload" on storage.objects for insert to authenticated
+  with check (bucket_id = 'documents' and (storage.foldername(name))[1] = (select auth.uid()::text));
+
+create policy "avatars: owner upload" on storage.objects for insert to authenticated
+  with check (bucket_id = 'avatars' and (storage.foldername(name))[1] = (select auth.uid()::text));
+create policy "avatars: owner replace" on storage.objects for update to authenticated
+  using (bucket_id = 'avatars' and (storage.foldername(name))[1] = (select auth.uid()::text))
+  with check (bucket_id = 'avatars' and (storage.foldername(name))[1] = (select auth.uid()::text));
+
+-- exports are written by the export worker (service role); owner can read.
+create policy "exports: owner read" on storage.objects for select to authenticated
+  using (bucket_id = 'exports' and (storage.foldername(name))[1] = (select auth.uid()::text));
+
+-- >>> 20261201001500_hardening.sql
+-- ============================================================================
+-- ProMoney Management — 1500 privilege hardening (run last)
+-- RLS is the primary control; these grants are defence in depth.
+-- ============================================================================
+
+-- anon (signed-out) gets nothing except public reference data.
+revoke all on all tables in schema public from anon;
+grant select on public.currencies, public.app_config to anon;
+
+-- TRUNCATE/REFERENCES/TRIGGER bypass or sidestep RLS: never needed by clients.
+revoke truncate, references, trigger on all tables in schema public from authenticated, anon;
+
+-- No client hard-deletes anywhere: deletions are soft (deleted_at) so they sync
+-- as tombstones and financial history is preserved.
+revoke delete on all tables in schema public from authenticated;
+
+-- Server-only writers.
+revoke insert, update on public.audit_logs, public.sync_changes, public.sync_queue,
+                         public.exchange_rates, public.currencies, public.app_config,
+                         public.webhook_deliveries, public.user_sessions,
+                         public.credit_card_transactions, public.budget_history,
+                         public.subscription_price_history
+  from authenticated;
+
+-- Functions: nothing executable by anon / PUBLIC unless granted here.
+revoke execute on all functions in schema public  from public, anon;
+revoke execute on all functions in schema private from public, anon;
+grant execute on function
+  public.fx_rate(char, char, date, int),
+  public.request_account_deletion(),
+  public.cancel_account_deletion(),
+  public.create_household_invitation(uuid, text, public.household_role),
+  public.accept_household_invitation(text),
+  public.cash_flow_summary(date, date),
+  public.net_worth(char, date),
+  public.create_transfer(uuid, uuid, uuid, numeric, date, numeric, public.transfer_purpose, text, numeric, uuid, uuid, uuid, text),
+  public.delete_transfer(uuid, int),
+  public.record_debt_payment(uuid, uuid, numeric, date, uuid, numeric, numeric, numeric, boolean, text, uuid, uuid, uuid),
+  public.generate_debt_schedule(uuid),
+  public.sync_pull(bigint, int, uuid)
+to authenticated;
+
+-- Helpers evaluated inside RLS policies / invoker functions / triggers.
+grant execute on all functions in schema private to authenticated;
+-- ...except maintenance routines.
+revoke execute on function private.purge_expired_data() from authenticated;
+revoke execute on function private.seed_default_categories(uuid) from authenticated;
+
+grant select on public.account_balances, public.credit_card_summary, public.debt_balances to authenticated;
+revoke all on public.account_balances, public.credit_card_summary, public.debt_balances from anon;

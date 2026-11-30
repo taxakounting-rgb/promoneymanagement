@@ -1,0 +1,24 @@
+@import './tokens.css';
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html { background: var(--pm-bg-canvas); color: var(--pm-text-primary); }
+body { min-height: 100dvh; -webkit-font-smoothing: antialiased; }
+html[lang='ur'] body { font-family: 'Noto Nastaliq Urdu', 'Noto Naskh Arabic', serif; line-height: 2.1; }
+/* Nastaliq has tall ascenders/descenders: give labels room above their inputs. */
+html[lang='ur'] .label { margin-bottom: 0.75rem; line-height: 2.2; }
+.amount { font-variant-numeric: tabular-nums; unicode-bidi: isolate; direction: ltr; display: inline-block; }
+:focus-visible { outline: 2px solid var(--pm-focus-ring); outline-offset: 2px; }
+
+@layer components {
+  .card { @apply rounded-card border border-line bg-surface1 p-4 md:p-6; }
+  .label { @apply mb-1 block text-sm text-fg2; }
+  .input { @apply min-h-touch w-full rounded-control border border-control bg-surface2 px-3 text-fg placeholder:text-muted; }
+  .btn { @apply inline-flex min-h-touch items-center justify-center gap-2 rounded-control px-4 font-medium transition-colors disabled:opacity-60; }
+  .btn-primary { @apply btn bg-action-bg text-action-fg hover:brightness-110; }
+  .btn-ghost { @apply btn border border-control text-fg hover:bg-surface2; }
+  .error-text { @apply mt-1 text-sm text-expense; }
+}
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

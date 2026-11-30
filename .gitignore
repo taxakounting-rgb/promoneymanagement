@@ -1,0 +1,39 @@
+# secrets
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p8
+*.p12
+*.mobileprovision
+google-services.json
+GoogleService-Info.plist
+local.properties
+**/Secrets*.xcconfig
+
+# build output
+node_modules/
+.next/
+out/
+dist/
+!shared/design-tokens/dist/
+build/
+.gradle/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+.swiftpm/
+coverage/
+playwright-report/
+test-results/
+
+# supabase local
+backend/supabase/.branches/
+backend/supabase/.temp/
+
+# os/editor
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json

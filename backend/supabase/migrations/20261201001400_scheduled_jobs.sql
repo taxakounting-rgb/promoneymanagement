@@ -8,18 +8,7 @@
 -- NOTE: not executable on the plain-Postgres CI shim; verified on staging only.
 -- ============================================================================
 
--- Pure-SQL housekeeping (no Edge Function needed).
-create or replace function private.purge_expired_data()
-returns void language plpgsql security definer set search_path = '' as $$
-begin
-  delete from public.notification_log where created_at < now() - interval '30 days';
-  delete from public.sync_queue      where created_at < now() - interval '30 days';
-  delete from public.audit_logs      where created_at < now() - interval '2 years';
-  update public.household_invitations set status = 'expired'
-   where status = 'pending' and expires_at < now();
-  update public.user_data_exports set status = 'expired'
-   where status = 'ready' and expires_at < now();
-end $$;
+-- private.purge_expired_data() is defined in 20261201001100_platform.sql.
 
 do $outer$
 declare
