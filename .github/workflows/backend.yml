@@ -1,0 +1,67 @@
+name: backend & shared
+
+on:
+  pull_request:
+    paths: ['backend/**', 'shared/**', 'testing/cross-engine/**', '.github/workflows/backend.yml']
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  database:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install pgTAP into the service container
+        run: |
+          docker exec ${{ job.services.postgres.id }} bash -c \
+            "apt-get update -qq && apt-get install -y -qq postgresql-16-pgtap"
+      - name: Migrations + pgTAP
+        run: backend/supabase/scripts/test-local.sh
+      - name: Sync commit-order (real concurrency)
+        run: backend/supabase/scripts/sync-commit-order-check.sh
+      - name: Cross-engine parity (SQL vs TypeScript)
+        run: node testing/cross-engine/amortization-parity.mjs
+
+  shared:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Finance reference engine tests
+        run: node --test shared/financial-specs/reference/reference.test.ts
+      - name: Design-token contrast gate (WCAG 2.1 AA)
+        run: node shared/design-tokens/build.mjs --check
+      - name: Generated token files are up to date
+        run: node shared/design-tokens/build.mjs && git diff --exit-code shared/design-tokens/dist
+
+  secrets:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Free for personal accounts; organisations need a GITLEAKS_LICENSE secret.
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
