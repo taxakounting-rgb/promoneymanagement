@@ -3110,3 +3110,9 @@ revoke execute on function private.seed_default_categories(uuid) from authentica
 
 grant select on public.account_balances, public.credit_card_summary, public.debt_balances to authenticated;
 revoke all on public.account_balances, public.credit_card_summary, public.debt_balances from anon;
+
+-- >>> backfill: users who signed up BEFORE this script ran have no profile,
+--     settings or categories (the signup trigger did not exist yet). Safe to repeat.
+insert into public.profiles (id) select id from auth.users on conflict (id) do nothing;
+insert into public.user_settings (user_id) select id from auth.users on conflict (user_id) do nothing;
+select private.seed_default_categories(id) from auth.users;
