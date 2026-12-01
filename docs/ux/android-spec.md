@@ -1,5 +1,7 @@
 # Android UI/UX Specification
 
+> **Brief v3.0 overrides:** English only (Urdu/RTL notes below are deferred, D-21) · direct signup = full name + email + password, no phone/OTP/CAPTCHA, optional dismissible verification banner · 4-step onboarding (currency → first account → monthly budget, skippable → done) · indigo-violet-cyan tokens (`shared/design-tokens`).
+
 **Status:** v1.0 for approval · Stack: Kotlin, Jetpack Compose, Material 3, Navigation Compose, Hilt · Min SDK 26, target/compile SDK 35 · Tokens: `shared/design-tokens/dist/ProMoneyTokens.kt` (generated).
 
 ## 1. Platform conventions we follow
@@ -7,7 +9,7 @@
 * Predictive back (Android 14+); edge-to-edge with proper insets; system back closes sheets before screens.
 * `NavigationBar` (bottom) on compact widths, `NavigationRail` on medium, `PermanentNavigationDrawer` + list-detail (`ListDetailPaneScaffold`) on expanded widths (tablets, foldables).
 * Font scale up to 200 %, TalkBack semantics (`contentDescription`, `semantics { heading() }`, custom actions for swipe gestures), 48 dp touch targets (≥ the 44 px spec).
-* `LocalLayoutDirection` RTL for Urdu (`android:supportsRtl="true"`); amounts wrapped with `BidiFormatter` / `TextDirection.Ltr`.
+* `android:supportsRtl="true"` is kept for future locales; v3 ships English only. Amounts use `TextDirection.Ltr` and tabular monospaced digits.
 * Respects `Settings.Global.ANIMATOR_DURATION_SCALE == 0` (reduced motion): crossfades replace slides, and there are no count-ups.
 
 ## 2. Information architecture
@@ -19,7 +21,7 @@ Bottom bar: **Home · Transactions · (+) · Plan · More**
 ## 3. Screen inventory (46)
 | Group | Screens |
 |---|---|
-| Entry | Splash (SplashScreen API, no artificial delay) · Onboarding (3 slides) · Login · Registration · OTP verification · Forgot password · App lock (PIN / biometric) · Force update |
+| Entry | Splash (SplashScreen API, no artificial delay) · Sign up (full name, email, password — the first screen on a new install) · Login · Forgot password (email link) · Set new password (from the link) · Onboarding wizard (4 steps) · App lock (PIN / biometric) · Force update |
 | Home | Dashboard (customisable cards, pull-to-refresh) |
 | Transactions | List (sticky date headers, filters bottom sheet, search, multi-select) · Add income · Add expense · Transfer · Transaction detail (FX breakdown, attachments, audit trail) · Duplicate review |
 | Accounts | Accounts · Account detail (statement, reconcile) |

@@ -1,56 +1,80 @@
 # ProMoney Management
 
-Personal finance platform for **Web (Next.js PWA)**, **Android (Kotlin/Compose)** and **iOS (Swift/SwiftUI)** on a shared **Supabase** backend. Default currency PKR, all ISO currencies, English and Urdu (RTL).
+Personal finance platform: **Web (Next.js PWA)**, **Android (Kotlin + Jetpack Compose)** and **iOS (Swift + SwiftUI)** on one **Supabase** backend, built entirely on **free-tier services**. English only. Default currency PKR; every ISO 4217 currency is supported.
 
-> **Status: Phase 1 — Foundation, awaiting approval.** Specs, database and finance engine are built and tested. The apps are not started yet (by design: build after approval, milestone by milestone).
+> **Status: Phase 1 — Foundation, updated for brief v3.0 and awaiting approval.** Anyone can sign up instantly (name + email + password) on web, Android and iOS and is taken through a 4-step onboarding wizard to the dashboard. The finance engine and database are built and tested. Phase 2 (transactions, budgets, dashboard widgets on mobile) starts after review of [open decisions](docs/planning/open-decisions.md).
 
-## What exists today
-| Deliverable | Location | Verified |
-|---|---|---|
-| 1. Product Requirements | [docs/product/PRD.md](docs/product/PRD.md) | review |
-| 2. System Architecture | [docs/architecture/system-architecture.md](docs/architecture/system-architecture.md) | review |
-| 3. Repository structure | [docs/architecture/repository-structure.md](docs/architecture/repository-structure.md) | — |
-| 4. ERD | [docs/database/erd.md](docs/database/erd.md) (generated from the migrated DB) | generated |
-| 5. PostgreSQL migrations | [backend/supabase/migrations](backend/supabase/migrations) — 54 tables, RLS, triggers, finance engine | ✅ 123/123 pgTAP assertions |
-| 6. API spec | [shared/api-contracts/openapi.yaml](shared/api-contracts/openapi.yaml) | refs resolve |
-| 7. Financial calculation spec | [shared/financial-specs/calculation-spec.md](shared/financial-specs/calculation-spec.md) + vectors + TS reference | ✅ SQL ⇄ TS identical on 723 schedule rows |
-| 8. Design tokens | [shared/design-tokens](shared/design-tokens) → CSS / Kotlin / Swift | ✅ 99/99 WCAG AA pairs |
-| 9. Web UI/UX + wireframes | [docs/ux/web-design-system-and-wireframes.md](docs/ux/web-design-system-and-wireframes.md) | review |
-| 10. Android UI/UX | [docs/ux/android-spec.md](docs/ux/android-spec.md) | review |
-| 11. iOS UI/UX | [docs/ux/ios-spec.md](docs/ux/ios-spec.md) | review |
-| 12. AuthN/AuthZ design | [docs/security/auth-design.md](docs/security/auth-design.md) | DB part ✅ tested |
-| 13. Offline sync design | [docs/architecture/offline-sync-design.md](docs/architecture/offline-sync-design.md) | server part ✅ tested (incl. real concurrency) |
-| 14. Testing strategy | [docs/testing/testing-strategy.md](docs/testing/testing-strategy.md) | — |
-| 15. Backlog & milestones | [docs/planning/backlog.md](docs/planning/backlog.md) | — |
-| **Decisions needed** | [docs/planning/open-decisions.md](docs/planning/open-decisions.md) | **please review** |
-| Credentials checklist | [docs/deployment/environments.md](docs/deployment/environments.md) | — |
+## Start here
+| I want to… | Go to |
+|---|---|
+| Set up Supabase, Vercel, Resend, Cloudinary, Groq, push, CI (all free) | [docs/setup.md](docs/setup.md) |
+| Understand the system | [docs/architecture.md](docs/architecture.md) |
+| See the database | [docs/database.md](docs/database.md) · [ERD](docs/database/erd.md) |
+| Review security | [docs/security.md](docs/security.md) |
+| Call the API | [docs/api.md](docs/api.md) · [openapi.yaml](shared/api-contracts/openapi.yaml) |
+| Know when to upgrade from free tiers | [docs/scaling.md](docs/scaling.md) |
+| Approve decisions | [docs/planning/open-decisions.md](docs/planning/open-decisions.md) |
 
-## Run the checks locally
-Requirements: PostgreSQL 15+ server with the `pgtap` extension available, `psql`, Node 22+.
+## Phase 1 deliverables (brief v3.0 §19)
+| # | Deliverable | Location | Verified |
+|---|---|---|---|
+| 1 | Product requirements | [docs/product/PRD.md](docs/product/PRD.md) | review |
+| 2 | System architecture + component diagram | [docs/architecture.md](docs/architecture.md), [detail](docs/architecture/system-architecture.md) | review |
+| 3 | Repository structure | [docs/architecture/repository-structure.md](docs/architecture/repository-structure.md) | — |
+| 4 | ERD (all tables) | [docs/database/erd.md](docs/database/erd.md), generated from the migrated DB | generated |
+| 5 | PostgreSQL migrations with RLS | [backend/supabase/migrations](backend/supabase/migrations): 16 migrations, 54 tables + 1 view | ✅ 150/150 pgTAP assertions |
+| 6 | OpenAPI spec (RPCs + all `/v1` Edge Functions) | [shared/api-contracts/openapi.yaml](shared/api-contracts/openapi.yaml) | ✅ Redocly lint valid |
+| 7 | Financial calculation spec | [shared/financial-specs](shared/financial-specs) (+ vectors + TS reference) | ✅ SQL ⇄ TS identical on 723 rows |
+| 8 | Design tokens (indigo-violet-cyan) | [shared/design-tokens](shared/design-tokens) → CSS / Kotlin / Swift | ✅ 111/111 WCAG AA pairs |
+| 9 | Free-service setup guide | [docs/setup.md](docs/setup.md), [docs/scaling.md](docs/scaling.md) | review |
+| 10 | Web signup → onboarding → dashboard | [apps/web](apps/web) | ✅ typecheck, tests, build; browser E2E vs stubbed API |
+| 11 | Android signup + onboarding wizard | [apps/android](apps/android) | ✅ `core` 14/14 tests · ⏳ `:app` compiles in CI only |
+| 12 | iOS signup + onboarding wizard | [apps/ios](apps/ios) | ⏳ not compiled yet: CI runs `swift test` + simulator build |
+| 13 | Offline sync state machine | [docs/architecture/sync-state-machine.md](docs/architecture/sync-state-machine.md) | server side ✅ tested |
+| 14 | Testing strategy + critical cases | [docs/testing/testing-strategy.md](docs/testing/testing-strategy.md) | — |
+| 15 | Backlog with acceptance criteria | [docs/planning/backlog.md](docs/planning/backlog.md) | — |
 
+## Signup (v3): one form, no extra steps
+Full name + email + password (8+) → signed in → **Step 1 of 4: currency** (PKR pre-selected) → **2: first account** (cash / bank / wallet + balance) → **3: monthly budget** (skippable) → **4: done** → dashboard. No phone number, SMS code, CAPTCHA or email-confirmation gate. A dismissible banner offers optional email verification. Password reset is an emailed link. The wizard commits in one atomic, idempotent database call (`complete_onboarding`), the same on all three platforms.
+
+## Run the checks
+Requirements: Node 22+, PostgreSQL 15+ with pgTAP, JDK 17+.
 ```bash
-export PGHOST=localhost PGPORT=5432 PGUSER=postgres   # a superuser connection
+export PGHOST=localhost PGPORT=5432 PGUSER=postgres   # superuser connection
 ```
 ```bash
-backend/supabase/scripts/test-local.sh                 # fresh DB → shim → 15 migrations → pgTAP suites
+backend/supabase/scripts/test-local.sh                 # fresh DB → shim → 16 migrations → pgTAP
 ```
 ```bash
 backend/supabase/scripts/sync-commit-order-check.sh    # sync guarantee with two concurrent sessions
 ```
 ```bash
-node --test shared/financial-specs/reference/reference.test.ts
+node testing/cross-engine/amortization-parity.mjs      # SQL vs TypeScript, every row of every vector
 ```
 ```bash
-node testing/cross-engine/amortization-parity.mjs      # SQL vs TypeScript, every row of every vector
+node --test shared/financial-specs/reference/reference.test.ts
 ```
 ```bash
 node shared/design-tokens/build.mjs                    # contrast gate + regenerate platform tokens
 ```
-The suites currently run through `test-local.sh` on plain PostgreSQL with a Supabase-compatible shim (`backend/database/ci-shim/`, never applied to a Supabase project). Running them via `supabase test db` on a local Supabase stack is backlog item DB-8 (not yet wired up or verified).
+```bash
+cd apps/web && npm ci && npm run typecheck && npm test && npm run build
+```
+```bash
+testing/e2e/run-onboarding-e2e.sh                      # web signup → wizard in Chromium (needs Playwright)
+```
+```bash
+cd apps/android && ./gradlew -p core test              # Android domain rules (JDK only)
+```
+```bash
+swift test --package-path apps/ios/ProMoneyCore        # iOS domain rules (macOS or Linux)
+```
+CI runs all of these (`.github/workflows/{backend,web,android,ios}.yml`), plus the Android APK build and the iOS simulator build.
 
 ## Ground rules (enforced, not just documented)
-* No floating point for money — NUMERIC(19,4) in SQL, bigint decimals in TS, BigDecimal/Decimal on mobile; schema test fails on any float column.
-* No hard deletes; soft delete + audit log on every financial mutation.
+* No floating point for money: NUMERIC(19,4) in SQL, exact decimals in TS, BigDecimal (HALF_EVEN) on Android, Decimal on iOS, decimal strings on the wire. Schema tests fail on any float column.
+* No hard deletes; soft delete plus an audit log on every financial mutation.
 * RLS on every table; composite `(id, user_id)` foreign keys make cross-user references impossible.
 * Credit-card payments are transfers, never expenses; transfers never count as income/expense.
-* No secrets in Git (`.env.example` only); service-role key never reaches a client.
+* No secrets in Git (`.env.example` only; gitleaks in CI). The service-role key never reaches a client. Web auth cookies are httpOnly + Secure.
+* No WebViews: Android is Compose, iOS is SwiftUI.

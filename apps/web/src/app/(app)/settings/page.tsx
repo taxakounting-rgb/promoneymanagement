@@ -1,13 +1,13 @@
 import type { Metadata } from 'next';
 import { getDictionary, getTheme } from '@/lib/i18n/server';
 import { getCurrencies, getProfile, getUser } from '@/lib/data';
-import { setLanguage, setTheme } from '@/app/actions/preferences';
+import { setTheme } from '@/app/actions/preferences';
 import { ReportingCurrencyForm } from './SettingsForms';
 
 export const metadata: Metadata = { title: 'Settings' };
 
 export default async function SettingsPage() {
-  const [{ t, locale }, theme, user, { profile, settings }, currencies] = await Promise.all([
+  const [{ t }, theme, user, { profile, settings }, currencies] = await Promise.all([
     getDictionary(), getTheme(), getUser(), getProfile(), getCurrencies(),
   ]);
   return (
@@ -21,17 +21,6 @@ export default async function SettingsPage() {
       </section>
 
       <section className="card space-y-4">
-        <form action={setLanguage} className="flex flex-wrap items-end gap-3">
-          <div>
-            <label htmlFor="locale" className="label">{t.settings.language}</label>
-            <select id="locale" name="locale" defaultValue={locale} className="input">
-              <option value="en">English</option>
-              <option value="ur">اردو</option>
-            </select>
-          </div>
-          <button type="submit" className="btn-primary">{t.settings.save}</button>
-        </form>
-
         <form action={setTheme} className="flex flex-wrap items-end gap-3">
           <div>
             <label htmlFor="theme" className="label">{t.settings.theme}</label>

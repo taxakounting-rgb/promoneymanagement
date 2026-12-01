@@ -1,0 +1,17 @@
+{
+  "$comment": "Shared signup validation vectors. Web (validation.test.ts), Android (:core SignupValidatorTest) and iOS (ProMoneyCoreTests) all run these, so the three signup forms accept and reject exactly the same input. Rule: name 1-100 chars after trimming/collapsing spaces; email has local@domain.tld, <= 254 chars, lower-cased; password >= 8 characters (Unicode code points). No phone, no currency, no captcha.",
+  "cases": [
+    { "name": "Ayesha Khan", "email": "ayesha@example.com", "password": "correct horse", "expect": "ok", "normalizedName": "Ayesha Khan", "normalizedEmail": "ayesha@example.com" },
+    { "name": "  Ali   Raza ", "email": " Ali.Raza@Example.PK ", "password": "12345678", "expect": "ok", "normalizedName": "Ali Raza", "normalizedEmail": "ali.raza@example.pk" },
+    { "name": "", "email": "a@b.co", "password": "longenough", "expect": "invalid_name" },
+    { "name": "   ", "email": "a@b.co", "password": "longenough", "expect": "invalid_name" },
+    { "name": "NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN", "email": "a@b.co", "password": "longenough", "expect": "invalid_name" },
+    { "name": "Sara", "email": "not-an-email", "password": "longenough", "expect": "invalid_email" },
+    { "name": "Sara", "email": "sara@localhost", "password": "longenough", "expect": "invalid_email" },
+    { "name": "Sara", "email": "sara @example.com", "password": "longenough", "expect": "invalid_email" },
+    { "name": "Sara", "email": "", "password": "longenough", "expect": "invalid_email" },
+    { "name": "Sara", "email": "sara@example.com", "password": "1234567", "expect": "weak_password" },
+    { "name": "Sara", "email": "sara@example.com", "password": "", "expect": "weak_password" },
+    { "name": "Sara", "email": "sara@example.com", "password": "pässwörd", "expect": "ok", "normalizedName": "Sara", "normalizedEmail": "sara@example.com" }
+  ]
+}

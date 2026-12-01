@@ -40,6 +40,8 @@ jobs:
         run: backend/supabase/scripts/sync-commit-order-check.sh
       - name: Cross-engine parity (SQL vs TypeScript)
         run: node testing/cross-engine/amortization-parity.mjs
+      - name: One-paste setup SQL is up to date with migrations
+        run: node backend/supabase/scripts/build-setup-sql.mjs --check
 
   shared:
     runs-on: ubuntu-24.04

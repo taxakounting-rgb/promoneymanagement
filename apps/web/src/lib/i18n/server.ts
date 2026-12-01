@@ -2,12 +2,13 @@ import 'server-only';
 import { cookies } from 'next/headers';
 import { dictionaries, type Dictionary, type Locale } from './dictionaries';
 
-export const LOCALE_COOKIE = 'pm_locale';
 export const THEME_COOKIE = 'pm_theme';
 
+export const VERIFY_DISMISSED_COOKIE = 'pm_verify_dismissed';
+
+/** v3 is English only; kept as a function so adding a locale later is local to this file. */
 export async function getLocale(): Promise<Locale> {
-  const v = (await cookies()).get(LOCALE_COOKIE)?.value;
-  return v === 'ur' ? 'ur' : 'en';
+  return 'en';
 }
 
 export async function getTheme(): Promise<'dark' | 'light' | 'system'> {

@@ -37,3 +37,4 @@ backend/supabase/.temp/
 .idea/
 .vscode/*
 !.vscode/extensions.json
+testing/e2e/node_modules/

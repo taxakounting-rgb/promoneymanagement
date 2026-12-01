@@ -1,0 +1,22 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /apps/web
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
+    groups:
+      next-react: { patterns: ['next', 'react', 'react-dom', '@types/react*'] }
+      supabase: { patterns: ['@supabase/*'] }
+  - package-ecosystem: gradle
+    directory: /apps/android
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
+    groups:
+      androidx-compose: { patterns: ['androidx.*', 'com.android.*'] }
+      kotlin: { patterns: ['org.jetbrains.kotlin*', 'com.google.devtools.ksp*', 'org.jetbrains.kotlinx*'] }
+  - package-ecosystem: swift
+    directory: /apps/ios/ProMoneyCore
+    schedule: { interval: weekly }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }

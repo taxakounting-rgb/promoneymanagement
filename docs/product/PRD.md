@@ -1,6 +1,16 @@
 # ProMoney Management — Product Requirements Document
 
-**Version:** 1.0 (Phase 1, for approval) · **Product:** ProMoney Management ("ProMoney") · **Category:** Personal finance management · **Platforms:** Web (PWA), Android, iOS · **Initial market:** Pakistan (PKR default) with international support · **Languages:** English, Urdu (RTL)
+**Version:** 1.1 — updated for brief v3.0 (Phase 1, for approval) · **Product:** ProMoney Management ("ProMoney") · **Category:** Personal finance management · **Platforms:** Web (PWA), Android, iOS · **Initial market:** Pakistan (PKR default) with international support · **Language:** English only (i18n-ready; Urdu deferred, D-21)
+
+## 0. What changed in v3.0
+| Area | v3.0 decision |
+|---|---|
+| Language | English only. Strings stay externalised on every platform so a language can be added later (D-21) |
+| Signup | **Direct**: full name + email + password (8+) → signed in → 4-step onboarding. No phone, no SMS/OTP, no CAPTCHA, no confirmation gate. Optional dismissible verification banner (D-16) |
+| Password reset | Emailed link only |
+| Onboarding | 4 steps: currency (PKR pre-selected) → first account (cash/bank/wallet) → monthly budget (skippable) → done/dashboard |
+| Infrastructure | Free tiers: Supabase, Vercel, Resend, Cloudinary, Open Exchange Rates, Groq (Gemini fallback), FCM/APNs/Web Push, GitHub Actions — see [setup.md](../setup.md) and [scaling.md](../scaling.md) |
+| Design | Indigo-violet-cyan, dark-first; Inter for UI, JetBrains Mono for figures |
 
 ## 1. Problem and vision
 People in Pakistan and the diaspora juggle cash, several bank accounts, JazzCash/Easypaisa wallets, credit cards with EMI plans, informal family loans, committees, utility bills and remittances in several currencies. Existing apps either ignore informal debt and EMI, double-count credit-card payments, or require bank connections that aren't available locally.
@@ -24,7 +34,7 @@ People in Pakistan and the diaspora juggle cash, several bank accounts, JazzCash
 | **Freelancer** (Sana, 26, Karachi) | USD income via Payoneer, PKR spending, irregular cash flow, tax summary | Multi-currency, forecast, tax summary |
 | **Family manager** (Ayesha, 41) | Household budget, shared expenses with spouse, school fees | Households, shared budgets, bills |
 | **Small business owner** (Bilal, 35) | Separate business income, lending to suppliers and relatives | Accounts, debts (lent), reports |
-| **Student** (Hamza, 20) | Pocket money, simple budgets, Urdu UI | Budgets, Urdu/RTL |
+| **Student** (Hamza, 20) | Pocket money, simple budgets, quick setup | Budgets, 1-minute onboarding |
 | **Expat** (Faisal, 33, Dubai) | AED salary, PKR remittances to family, debts back home | Multi-currency transfers, debts |
 | **Debt-burdened user** (Rubina, 38) | See all debts, plan payoff, avoid late fees | Debts, snowball/avalanche, reminders |
 
@@ -44,8 +54,8 @@ Priority: **P0** = launch blocker · **P1** = launch · **P2** = fast follow. ID
 ### 5.1 Onboarding and accounts (ONB, ACC)
 | ID | Requirement | Pri |
 |---|---|---|
-| ONB-1 | Sign up with email/password (verification required), Google, Apple (iOS mandatory), phone OTP where configured | P0 |
-| ONB-2 | 5-step wizard: language → default currency & country → first accounts with opening balances → first budget (skippable) → first transaction | P0 |
+| ONB-1 | Direct sign-up with full name + email + password (8+ chars), signed in immediately; optional dismissible email-verification banner; Google and Apple (Apple required on iOS when social login is offered). No phone number, SMS OTP or CAPTCHA | P0 |
+| ONB-2 | 4-step wizard: default currency (PKR pre-selected) → first account (cash, bank or wallet) with current balance → monthly budget (skippable) → done → dashboard. Committed atomically (`complete_onboarding`) | P0 |
 | ACC-1 | Account types: cash, bank current, bank savings, digital wallet (JazzCash, Easypaisa, SadaPay, NayaPay…), credit card, investment, loan, other asset/liability; currency per account | P0 |
 | ACC-2 | Opening balance + opening date; transactions before the opening date don't change the balance (calc-spec §3.2) | P0 |
 | ACC-3 | Archive (soft delete); archived accounts keep history and are hidden from pickers | P0 |
@@ -118,13 +128,13 @@ App PIN + biometrics, session/device management, new-device alerts, audit/activi
 | Offline | Record and edit offline; zero loss and zero duplicates on sync |
 | Performance | Cold start < 2 s (mid-range Android), dashboard p95 < 800 ms, list scroll 60 fps with 10k rows |
 | Accessibility | WCAG 2.1 AA; 44 × 44 targets; Dynamic Type / font scale 200 %; screen-reader labels incl. charts (data tables as alternatives); reduced motion |
-| Localisation | English + Urdu (Nastaliq), full RTL mirroring, numbers stay LTR; locale-aware digit grouping (lakh/crore optional setting for PKR) |
+| Localisation | English only in v3; all strings externalised (i18n-ready). Locale-aware digit grouping (lakh/crore optional setting for PKR) |
 | Compatibility | Android 8.0+ (API 26), target API 35; iOS 17+ (SwiftData); last 2 versions of evergreen browsers, Safari 16.4+ |
 | Compliance | GDPR-aligned rights; Pakistan personal-data-protection obligations (current legal status of the federal data protection bill to be confirmed by counsel before launch — we design to its principles either way); app-store privacy declarations |
 | Observability | Error tracking (Sentry, with PII scrubbing), uptime monitor, structured logs with request ids |
 
 ## 7. Compliance and legal
-* Privacy policy and terms linked in onboarding, settings and store listings. They disclose: data collected, processors (Supabase, Vercel, Firebase/FCM, Apple, OpenAI, Open Exchange Rates, email/SMS provider, Sentry), retention, and user rights.
+* Privacy policy and terms linked in onboarding, settings and store listings. They disclose: data collected, processors (Supabase, Vercel, Cloudinary, Resend, Firebase/FCM, Apple/APNs, Groq or Google Gemini (opt-in, aggregates only), Open Exchange Rates, Google Cloud Vision (web OCR, per-receipt consent), Sentry), retention, and user rights.
 * Retention: transactions indefinitely (user-owned history), audit 2 years, notifications 30 days, deleted accounts erased after 30 days, exports fulfilled ≤ 72 h.
 * Marketing communications require explicit opt-in (`profiles.marketing_consent` with a timestamp).
 * App Store / Play: declared as a personal finance tracker, **not** a bank, lender, payment or investment service.
@@ -139,7 +149,6 @@ Phases 1–8 as in the brief; see [backlog](../planning/backlog.md) for mileston
 | Scope: three full native apps is a multi-quarter effort | Late or shallow delivery | Phase gates, shared specs and vectors, feature parity tracked per platform |
 | Exchange-rate API cost or outage | Wrong or missing conversions | Stored history, stale flag, never guess |
 | Mobile background limits | Late reminders | Server-scheduled pushes |
-| Urdu Nastaliq rendering and line height | Clipped text | 1.6× line-height token, RTL snapshot tests |
 | App-store review (finance category) | Rejection | Clear "not a financial service" notes, Sign in with Apple, privacy manifest, test account |
 | Required third-party accounts not provisioned | Blocked features | Credential checklist in `docs/deployment/environments.md` |
 | iText (AGPL) licensing if PDFs are generated on device | Legal exposure | Server-side PDF generation (D-12) |

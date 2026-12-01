@@ -25,6 +25,7 @@ erDiagram
     timestamptz marketing_consent_at
     timestamptz deletion_requested_at
     timestamptz deletion_scheduled_for
+    timestamptz email_verified_at
   }
   user_settings {
     uuid id PK
@@ -934,6 +935,7 @@ erDiagram
     timestamptz marketing_consent_at
     timestamptz deletion_requested_at
     timestamptz deletion_scheduled_for
+    timestamptz email_verified_at
   }
   user_devices {
     uuid id PK

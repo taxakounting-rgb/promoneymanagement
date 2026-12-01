@@ -25,19 +25,22 @@ file_size_limit = "25MiB"
 enabled = true
 site_url = "http://localhost:3000"
 additional_redirect_urls = ["http://localhost:3000/auth/callback", "promoney://auth/callback"]
-jwt_expiry = 3600
+jwt_expiry = 3600               # 1 h access token; refresh tokens rotate on use (30-day session time-box: Dashboard > Auth > Sessions)
 enable_refresh_token_rotation = true
 refresh_token_reuse_interval = 10
 enable_signup = true
-minimum_password_length = 10
+minimum_password_length = 8       # v3: 8+ characters
 
 [auth.email]
 enable_signup = true
-enable_confirmations = true
+# v3 direct signup: the user is signed in immediately. Verification is an optional,
+# dismissible banner in the apps — never a gate. Password reset is a link, not an OTP.
+enable_confirmations = false
+double_confirm_changes = true
 secure_password_change = true
 
 [auth.sms]
-enable_signup = false           # enable once an SMS provider is configured
+enable_signup = false           # v3: no phone number / SMS OTP anywhere in signup
 
 [auth.external.google]
 enabled = false

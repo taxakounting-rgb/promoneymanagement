@@ -1,8 +1,8 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
-import { supabaseEnv } from './env';
+import { authCookieOptions, supabaseEnv } from './env';
 
-const PROTECTED = ['/dashboard', '/accounts', '/transactions', '/settings'];
+const PROTECTED = ['/dashboard', '/accounts', '/transactions', '/settings', '/onboarding'];
 const AUTH_PAGES = ['/login', '/signup', '/forgot-password'];
 
 /** Refreshes the session cookie on every request and guards authenticated routes. */
@@ -10,6 +10,7 @@ export async function updateSession(request: NextRequest) {
   let response = NextResponse.next({ request });
   const { url, key } = supabaseEnv();
   const supabase = createServerClient(url, key, {
+    cookieOptions: authCookieOptions,
     cookies: {
       getAll() {
         return request.cookies.getAll();
@@ -17,7 +18,7 @@ export async function updateSession(request: NextRequest) {
       setAll(list) {
         list.forEach(({ name, value }) => request.cookies.set(name, value));
         response = NextResponse.next({ request });
-        list.forEach(({ name, value, options }) => response.cookies.set(name, value, options));
+        list.forEach(({ name, value, options }) => response.cookies.set(name, value, { ...options, ...authCookieOptions }));
       },
     },
   });

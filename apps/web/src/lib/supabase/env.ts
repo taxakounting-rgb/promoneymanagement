@@ -9,3 +9,16 @@ export function supabaseEnv(): { url: string; key: string } {
   }
   return { url, key };
 }
+
+/**
+ * Auth cookie hardening. Every Supabase call in this app runs on the server
+ * (Server Components, Server Actions, middleware), so the browser never needs to
+ * read the session: cookies are httpOnly, Secure in production, and SameSite=Lax
+ * (Strict would drop the session on the return from email links and OAuth — D-09).
+ */
+export const authCookieOptions = {
+  httpOnly: true,
+  secure: process.env.NODE_ENV === 'production',
+  sameSite: 'lax' as const,
+  path: '/',
+};

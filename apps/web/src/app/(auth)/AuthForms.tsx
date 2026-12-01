@@ -15,11 +15,11 @@ export function LoginForm({ t, next }: { t: Dictionary; next: string }) {
       <input type="hidden" name="next" value={next} />
       <div>
         <label htmlFor="email" className="label">{t.auth.email}</label>
-        <input id="email" name="email" type="email" autoComplete="email" required className="input" dir="ltr" />
+        <input id="email" name="email" type="email" autoComplete="email" required className="input" />
       </div>
       <div>
         <label htmlFor="password" className="label">{t.auth.password}</label>
-        <input id="password" name="password" type="password" autoComplete="current-password" required className="input" dir="ltr" />
+        <input id="password" name="password" type="password" autoComplete="current-password" required className="input" />
       </div>
       <FormMessage state={state} t={t} />
       <SubmitButton pendingLabel={t.common.loading}>{t.auth.signIn}</SubmitButton>
@@ -31,43 +31,29 @@ export function LoginForm({ t, next }: { t: Dictionary; next: string }) {
   );
 }
 
-const CURRENCIES = ['PKR', 'USD', 'AED', 'SAR', 'GBP', 'EUR', 'CAD', 'AUD', 'INR'];
-
-export function SignupForm({ t, locale }: { t: Dictionary; locale: string }) {
+export function SignupForm({ t }: { t: Dictionary }) {
   const [state, action] = useActionState<FormState, FormData>(signUp, null);
   if (state?.ok && state.message === 'checkEmail') {
-    return <p role="status" className="text-income">{t.auth.checkEmail}</p>;
+    return <p role="status" className="text-warning">{t.auth.checkEmail}</p>;
   }
   return (
     <form action={action} className="space-y-4" noValidate>
-      <h1 className="text-2xl font-semibold">{t.auth.signUp}</h1>
+      <div>
+        <h1 className="text-2xl font-semibold">{t.auth.signUp}</h1>
+        <p className="mt-1 text-sm text-fg2">{t.auth.signupNote}</p>
+      </div>
       <div>
         <label htmlFor="display_name" className="label">{t.auth.name}</label>
-        <input id="display_name" name="display_name" autoComplete="name" maxLength={100} className="input" />
+        <input id="display_name" name="display_name" autoComplete="name" maxLength={100} required className="input" />
       </div>
       <div>
         <label htmlFor="email" className="label">{t.auth.email}</label>
-        <input id="email" name="email" type="email" autoComplete="email" required className="input" dir="ltr" />
+        <input id="email" name="email" type="email" autoComplete="email" required className="input" />
       </div>
       <div>
         <label htmlFor="password" className="label">{t.auth.password}</label>
-        <input id="password" name="password" type="password" autoComplete="new-password" minLength={10} required className="input" dir="ltr" aria-describedby="pw-hint" />
+        <input id="password" name="password" type="password" autoComplete="new-password" minLength={8} required className="input" aria-describedby="pw-hint" />
         <p id="pw-hint" className="mt-1 text-sm text-muted">{t.auth.passwordHint}</p>
-      </div>
-      <div className="grid grid-cols-2 gap-3">
-        <div>
-          <label htmlFor="currency" className="label">{t.auth.currency}</label>
-          <select id="currency" name="currency" defaultValue="PKR" className="input">
-            {CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
-          </select>
-        </div>
-        <div>
-          <label htmlFor="language" className="label">{t.auth.language}</label>
-          <select id="language" name="language" defaultValue={locale} className="input">
-            <option value="en">English</option>
-            <option value="ur">اردو</option>
-          </select>
-        </div>
       </div>
       <FormMessage state={state} t={t} />
       <SubmitButton pendingLabel={t.common.loading}>{t.auth.signUp}</SubmitButton>
@@ -83,7 +69,7 @@ export function ForgotForm({ t }: { t: Dictionary }) {
       <h1 className="text-2xl font-semibold">{t.auth.forgot}</h1>
       <div>
         <label htmlFor="email" className="label">{t.auth.email}</label>
-        <input id="email" name="email" type="email" autoComplete="email" required className="input" dir="ltr" />
+        <input id="email" name="email" type="email" autoComplete="email" required className="input" />
       </div>
       <FormMessage state={state} t={t} successText={t.auth.resetSent} />
       <SubmitButton pendingLabel={t.common.loading}>{t.auth.sendReset}</SubmitButton>
@@ -99,7 +85,7 @@ export function ResetForm({ t }: { t: Dictionary }) {
       <h1 className="text-2xl font-semibold">{t.auth.setPassword}</h1>
       <div>
         <label htmlFor="password" className="label">{t.auth.newPassword}</label>
-        <input id="password" name="password" type="password" autoComplete="new-password" minLength={10} required className="input" dir="ltr" />
+        <input id="password" name="password" type="password" autoComplete="new-password" minLength={8} required className="input" />
         <p className="mt-1 text-sm text-muted">{t.auth.passwordHint}</p>
       </div>
       <FormMessage state={state} t={t} />

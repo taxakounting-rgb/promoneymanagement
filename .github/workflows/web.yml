@@ -2,10 +2,10 @@ name: web
 
 on:
   pull_request:
-    paths: ['apps/web/**', '.github/workflows/web.yml']
+    paths: ['apps/web/**', 'shared/validation-specs/**', 'testing/e2e/**', '.github/workflows/web.yml']
   push:
     branches: [main]
-    paths: ['apps/web/**', '.github/workflows/web.yml']
+    paths: ['apps/web/**', 'shared/validation-specs/**', 'testing/e2e/**', '.github/workflows/web.yml']
 
 permissions:
   contents: read
@@ -34,3 +34,20 @@ jobs:
       - run: npm run build
       - name: Shared files are in sync
         run: npm run sync-shared && git diff --exit-code src/app/tokens.css src/lib/money/decimal.ts
+
+  e2e-onboarding:
+    name: E2E signup → 4-step onboarding (Chromium, stubbed Supabase API)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm ci
+        working-directory: apps/web
+      - name: Install Playwright + Chromium
+        working-directory: testing/e2e
+        run: npm install --no-save --no-package-lock playwright@1.49.1 && npx playwright install --with-deps chromium
+      - run: testing/e2e/run-onboarding-e2e.sh
