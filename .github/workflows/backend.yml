@@ -52,6 +52,8 @@ jobs:
           node-version: 22
       - name: Finance reference engine tests
         run: node --test shared/financial-specs/reference/reference.test.ts
+      - name: Amortisation row fixture (used by the Kotlin engine) is up to date
+        run: node testing/cross-engine/gen-amortization-rows.mjs --check
       - name: Design-token contrast gate (WCAG 2.1 AA)
         run: node shared/design-tokens/build.mjs --check
       - name: Generated token files are up to date
