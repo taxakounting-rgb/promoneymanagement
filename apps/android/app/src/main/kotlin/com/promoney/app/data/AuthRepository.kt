@@ -13,7 +13,10 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class AuthRepository @Inject constructor(private val supabase: SupabaseClient) {
+class AuthRepository @Inject constructor(
+    private val supabase: SupabaseClient,
+    private val sync: com.promoney.app.data.sync.SyncEngine,
+) {
     val sessionStatus: StateFlow<SessionStatus> get() = supabase.auth.sessionStatus
 
     /**
@@ -60,7 +63,17 @@ class AuthRepository @Inject constructor(private val supabase: SupabaseClient) {
         supabase.postgrest.rpc("mark_email_verified")
     }
 
-    suspend fun signOut() = supabase.auth.signOut()
+    /** Signs out and wipes the local cache + outbox (unsynced changes are lost — the UI warns first). */
+    suspend fun signOut() {
+        runCatching { supabase.auth.signOut() }
+        sync.wipe()
+    }
+
+    /** 10th wrong PIN: revoke this device's session and wipe local data (D-02). */
+    suspend fun lockAccountOnDevice() {
+        runCatching { supabase.auth.signOut(io.github.jan.supabase.auth.SignOutScope.LOCAL) }
+        sync.wipe()
+    }
 
     companion object {
         const val REDIRECT_VERIFY = "promoney://auth-callback?verify=1"

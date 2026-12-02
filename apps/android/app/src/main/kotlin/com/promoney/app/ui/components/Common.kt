@@ -34,18 +34,69 @@ import com.promoney.designsystem.ProMoneyTokens
 /** Error code (shared with web + database) → user-facing string. */
 @StringRes
 fun errorText(code: String): Int = when (code) {
+    "network" -> R.string.error_network
     "invalid_name" -> R.string.error_invalid_name
     "invalid_email" -> R.string.error_invalid_email
     "weak_password" -> R.string.error_weak_password
     "user_exists" -> R.string.error_user_exists
     "invalid_credentials" -> R.string.error_invalid_credentials
     "rate_limited" -> R.string.error_rate_limited
-    "network" -> R.string.error_network
     "required" -> R.string.error_required
     "invalid_amount" -> R.string.error_invalid_amount
     "amount_precision_exceeded" -> R.string.error_amount_precision_exceeded
     "invalid_account_name" -> R.string.error_invalid_account_name
     "unsupported_currency" -> R.string.error_unsupported_currency
+    "account_amount_mismatch" -> R.string.error_account_amount_mismatch
+    "account_archived" -> R.string.error_account_archived
+    "account_currency_locked" -> R.string.error_account_currency_locked
+    "account_not_credit_card" -> R.string.error_account_not_credit_card
+    "account_not_found" -> R.string.error_account_not_found
+    "account_type_locked" -> R.string.error_account_type_locked
+    "card_payment_target_not_card" -> R.string.error_card_payment_target_not_card
+    "category_depth_exceeded" -> R.string.error_category_depth_exceeded
+    "category_kind_mismatch" -> R.string.error_category_kind_mismatch
+    "debt_account_currency_mismatch" -> R.string.error_debt_account_currency_mismatch
+    "debt_has_no_schedule" -> R.string.error_debt_has_no_schedule
+    "debt_has_payments" -> R.string.error_debt_has_payments
+    "debt_not_active" -> R.string.error_debt_not_active
+    "debt_not_found" -> R.string.error_debt_not_found
+    "email_link_session_required" -> R.string.error_email_link_session_required
+    "expense_has_refunds" -> R.string.error_expense_has_refunds
+    "fx_account_amount_required" -> R.string.error_fx_account_amount_required
+    "fx_to_amount_required" -> R.string.error_fx_to_amount_required
+    "household_permission_denied" -> R.string.error_household_permission_denied
+    "immutable_column" -> R.string.error_immutable_column
+    "invalid_amortization_input" -> R.string.error_invalid_amortization_input
+    "invalid_timezone" -> R.string.error_invalid_timezone
+    "invitation_email_mismatch" -> R.string.error_invitation_email_mismatch
+    "invitation_expired" -> R.string.error_invitation_expired
+    "invitation_not_found" -> R.string.error_invitation_not_found
+    "last_admin_cannot_leave" -> R.string.error_last_admin_cannot_leave
+    "not_authenticated" -> R.string.error_not_authenticated
+    "onboarding_account_type_not_allowed" -> R.string.error_onboarding_account_type_not_allowed
+    "payer_not_household_member" -> R.string.error_payer_not_household_member
+    "payment_exceeds_outstanding" -> R.string.error_payment_exceeds_outstanding
+    "portions_do_not_sum_to_amount" -> R.string.error_portions_do_not_sum_to_amount
+    "principal_exceeds_outstanding" -> R.string.error_principal_exceeds_outstanding
+    "profile_not_found" -> R.string.error_profile_not_found
+    "rate_precision_exceeded" -> R.string.error_rate_precision_exceeded
+    "refund_currency_mismatch" -> R.string.error_refund_currency_mismatch
+    "refund_exceeds_original" -> R.string.error_refund_exceeds_original
+    "refund_target_invalid" -> R.string.error_refund_target_invalid
+    "same_currency_amount_mismatch" -> R.string.error_same_currency_amount_mismatch
+    "scope_not_accessible" -> R.string.error_scope_not_accessible
+    "split_household_mismatch" -> R.string.error_split_household_mismatch
+    "split_total_mismatch" -> R.string.error_split_total_mismatch
+    "split_user_not_member" -> R.string.error_split_user_not_member
+    "transfer_not_found" -> R.string.error_transfer_not_found
+    "use_compound_operation_api" -> R.string.error_use_compound_operation_api
+    "version_conflict" -> R.string.error_version_conflict
+    "withdrawal_exceeds_goal_balance" -> R.string.error_withdrawal_exceeds_goal_balance
+    "invalid_date" -> R.string.error_invalid_date
+    "same_accounts" -> R.string.error_same_accounts
+    "possible_duplicate" -> R.string.error_possible_duplicate
+    "invalid_pin" -> R.string.error_invalid_pin
+    "wrong_pin" -> R.string.error_wrong_pin
     else -> R.string.error_generic
 }
 

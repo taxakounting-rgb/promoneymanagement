@@ -1,0 +1,190 @@
+package com.promoney.app.ui.txn
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.promoney.app.data.Load
+import com.promoney.app.data.local.TxnEntity
+import com.promoney.app.data.local.signedAccountAmount
+import com.promoney.app.ui.components.Chips
+import com.promoney.app.ui.components.EmptyState
+import com.promoney.app.ui.components.KeyMoney
+import com.promoney.app.ui.components.ListBody
+import com.promoney.app.ui.components.ListRow
+import com.promoney.app.ui.components.LoadContent
+import com.promoney.app.ui.components.MoneyText
+import com.promoney.app.ui.components.Picker
+import com.promoney.app.ui.components.ScreenScaffold
+import com.promoney.app.ui.components.SectionCard
+import com.promoney.app.ui.components.pretty
+import com.promoney.app.ui.components.repos
+import com.promoney.app.ui.shell.R
+import com.promoney.app.ui.theme.LocalFinanceColors
+import java.math.BigDecimal
+import java.time.YearMonth
+
+@Composable
+fun TxnRow(t: TxnEntity, category: String?, account: String?, onClick: () -> Unit) {
+    val label = when (t.kind) {
+        "transfer_in", "transfer_out" -> "Transfer"
+        "refund" -> "Refund"
+        "adjustment_in", "adjustment_out" -> "Adjustment"
+        else -> category ?: pretty(t.kind)
+    }
+    ListRow(
+        title = t.description?.takeIf { it.isNotBlank() } ?: label,
+        subtitle = listOfNotNull(t.txnDate, label.takeIf { t.description != null }, account, "Pending sync".takeIf { t.pending }).joinToString(" · "),
+        onClick = onClick,
+        trailing = {
+            val signed = t.signedAccountAmount()
+            val transfer = t.kind.startsWith("transfer")
+            Text(com.promoney.core.money.MoneyFormat.signed(signed, t.currencyCode),
+                color = if (transfer) LocalFinanceColors.current.transfer else if (signed.signum() >= 0) LocalFinanceColors.current.income else LocalFinanceColors.current.expense,
+                style = com.promoney.app.ui.theme.AmountStyle, maxLines = 1, overflow = TextOverflow.Clip)
+        },
+    )
+}
+
+private enum class KindFilter(val label: String, val kinds: Set<String>?) {
+    ALL("All", null), EXPENSE("Expenses", setOf("expense")), INCOME("Income", setOf("income")),
+    TRANSFER("Transfers", setOf("transfer_in", "transfer_out")), REFUND("Refunds", setOf("refund")),
+}
+
+/** List · month pagination · filter by kind/account/category · search · totals (transfers excluded). */
+@Composable
+fun TransactionsScreen(go: (String) -> Unit) {
+    val r = repos()
+    var ym by rememberSaveable { mutableStateOf(YearMonth.now().toString()) }
+    val month = YearMonth.parse(ym)
+    val txns by r.ledger.transactions(month.atDay(1), month.atEndOfMonth()).collectAsState(initial = null)
+    val accounts by r.ledger.accounts.collectAsState(initial = emptyList())
+    val categories by r.ledger.categories.collectAsState(initial = emptyList())
+    var kind by rememberSaveable { mutableStateOf(KindFilter.ALL) }
+    var accountId by rememberSaveable { mutableStateOf<String?>(null) }
+    var categoryId by rememberSaveable { mutableStateOf<String?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var showFilters by remember { mutableStateOf(false) }
+
+    ScreenScaffold("Transactions", onAdd = { go(R.txnNew()) }, addLabel = "Add transaction", actions = {
+        IconButton(onClick = { showFilters = !showFilters }) { Icon(Icons.Filled.FilterList, "Filters") }
+    }) { pad ->
+        LoadContent(if (txns == null) Load.Loading else Load.Ready(txns!!), onRetry = { r.write { r.ledger.syncNow() } }, padding = pad) { all ->
+            val shown = all.filter { t ->
+                (kind.kinds == null || t.kind in kind.kinds!!) && (accountId == null || t.accountId == accountId) &&
+                    (categoryId == null || t.categoryId == categoryId || categories.firstOrNull { it.id == t.categoryId }?.parentId == categoryId) &&
+                    (query.isBlank() || (t.description ?: "").contains(query, true) || (t.notes ?: "").contains(query, true) || t.amount.contains(query))
+            }
+            ListBody {
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { ym = month.minusMonths(1).toString() }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous month") }
+                        Text("${month.month.name.lowercase().replaceFirstChar { it.uppercase() }} ${month.year}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { ym = month.plusMonths(1).toString() }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next month") }
+                    }
+                }
+                item { OutlinedTextField(query, { query = it }, label = { Text("Search description, notes, amount") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
+                item { Chips(KindFilter.entries, kind, { it.label }) { kind = it } }
+                if (showFilters) item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Picker("Account", accounts, accounts.firstOrNull { it.id == accountId }, { it.name }, { accountId = it.id }, noneLabel = "All accounts", onNone = { accountId = null })
+                        Picker("Category", categories.filter { it.parentId == null }, categories.firstOrNull { it.id == categoryId }, { it.name }, { categoryId = it.id },
+                            noneLabel = "All categories", onNone = { categoryId = null })
+                    }
+                }
+                item { Totals(shown) }
+                if (shown.isEmpty()) item { EmptyState("No transactions", "Nothing matches this month and filter.", "Add transaction") { go(R.txnNew()) } }
+                items(shown, key = { it.id }) { t ->
+                    TxnRow(t, categories.firstOrNull { it.id == t.categoryId }?.name, accounts.firstOrNull { it.id == t.accountId }?.name) { go(R.txn(t.id)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Totals(txns: List<TxnEntity>) {
+    // Per currency; transfers and adjustments are never income or expense.
+    val byCcy = txns.groupBy { it.currencyCode }
+    if (byCcy.isEmpty()) return
+    SectionCard("Totals") {
+        byCcy.forEach { (ccy, l) ->
+            val inc = l.filter { it.kind == "income" }.fold(BigDecimal.ZERO) { s, t -> s + BigDecimal(t.amount) }
+            val exp = l.filter { it.kind == "expense" }.fold(BigDecimal.ZERO) { s, t -> s + BigDecimal(t.amount) } -
+                l.filter { it.kind == "refund" }.fold(BigDecimal.ZERO) { s, t -> s + BigDecimal(t.amount) }
+            KeyMoney("Income", inc, ccy, colorBySign = true)
+            KeyMoney("Expenses (after refunds)", exp.negate(), ccy, colorBySign = true)
+            KeyMoney("Net", inc - exp, ccy, colorBySign = true)
+        }
+    }
+}
+
+@Composable
+fun TxnDetailScreen(id: String, back: () -> Unit, go: (String) -> Unit) {
+    val r = repos()
+    val t by r.ledger.transaction(id).collectAsState(initial = null)
+    val accounts by r.ledger.accounts.collectAsState(initial = emptyList())
+    val categories by r.ledger.categories.collectAsState(initial = emptyList())
+    val toast = com.promoney.app.ui.components.LocalToaster.current
+    var confirm by remember { mutableStateOf(false) }
+    ScreenScaffold("Transaction", onBack = back) { pad ->
+        val txn = t
+        if (txn == null) { EmptyState("Transaction not found", "It may have been deleted on another device."); return@ScreenScaffold }
+        androidx.compose.foundation.layout.Box(Modifier.padding(pad)) { ListBody {
+            item {
+                SectionCard {
+                    MoneyText(txn.signedAccountAmount(), txn.currencyCode, colorBySign = true, signed = true, style = MaterialTheme.typography.headlineMedium)
+                    com.promoney.app.ui.components.KeyValue("Type", pretty(txn.kind))
+                    com.promoney.app.ui.components.KeyValue("Date", txn.txnDate)
+                    com.promoney.app.ui.components.KeyValue("Account", accounts.firstOrNull { it.id == txn.accountId }?.name ?: "—")
+                    if (txn.categoryId != null) com.promoney.app.ui.components.KeyValue("Category", categories.firstOrNull { it.id == txn.categoryId }?.name ?: "—")
+                    txn.description?.let { com.promoney.app.ui.components.KeyValue("Description", it) }
+                    txn.notes?.let { com.promoney.app.ui.components.KeyValue("Notes", it) }
+                    txn.paymentMethod?.let { com.promoney.app.ui.components.KeyValue("Payment method", pretty(it)) }
+                    if (txn.amount != txn.accountAmount) com.promoney.app.ui.components.KeyValue("Charged to account", txn.accountAmount, mono = true)
+                    if (txn.pending) Text("Pending sync — saved on this device and sent when online.", color = LocalFinanceColors.current.warning, style = MaterialTheme.typography.bodySmall)
+                    if (txn.transferId != null) Text("Transfers are not income or expenses; edit by deleting and re-entering.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (txn.transferId == null) com.promoney.app.ui.components.PrimaryButton("Edit", false, { go(R.txnEdit(txn.id)) })
+                    if (txn.kind == "expense") androidx.compose.material3.OutlinedButton(onClick = { go(R.txnNew("refund") + "&refundOf=${txn.id}&account=${txn.accountId}") },
+                        modifier = Modifier.fillMaxWidth()) { Text("Record refund") }
+                    androidx.compose.material3.OutlinedButton(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth()) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                }
+            }
+        } }
+        if (confirm) androidx.compose.material3.AlertDialog(onDismissRequest = { confirm = false },
+            title = { Text("Delete this transaction?") },
+            text = { Text(if (txn.transferId != null) "Both sides of the transfer are removed from your balances." else "It will be removed from your balances.") },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = {
+                confirm = false
+                r.write({ e -> toast(if (e == null) "Deleted" else "Could not delete (${e})"); if (e == null) back() }) { r.ledger.deleteTransaction(txn.id) }
+            }) { Text("Delete") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { confirm = false }) { Text("Cancel") } })
+    }
+}
+
