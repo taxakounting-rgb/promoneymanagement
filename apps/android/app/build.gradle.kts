@@ -63,6 +63,9 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
     buildFeatures {
         compose = true
         buildConfig = true
@@ -120,6 +123,13 @@ dependencies {
 
     testImplementation(libs.junit4)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.robolectric) {
+        // Native SQLite runtime (~100 MB); tests use Robolectric's LEGACY SQLite mode instead.
+        exclude(group = "org.robolectric", module = "nativeruntime-dist-compat")
+    }
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.ktor.client.mock)
+    testImplementation(libs.work.testing)
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.ui.test.junit4)
     debugImplementation(libs.compose.ui.test.manifest)

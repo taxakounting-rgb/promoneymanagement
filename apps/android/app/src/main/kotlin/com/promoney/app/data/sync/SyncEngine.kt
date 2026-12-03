@@ -61,7 +61,7 @@ class SyncEngine @Inject constructor(
     private val mutex = Mutex()
     private val _status = MutableStateFlow<Status>(Status.Idle)
     val status: StateFlow<Status> = _status.asStateFlow()
-    private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
+    private val json = com.promoney.app.data.remote.AppJson
 
     val lastSyncedAt = db.kv().observe(KEY_LAST_SYNC)
 
@@ -219,6 +219,23 @@ class SyncEngine @Inject constructor(
     private suspend fun refreshBalances() {
         val rows = remote.list<AccountBalanceDto>("account_balances", live = false)
         rows.forEach { db.ledger().setBalance(it.accountId, it.balance.toPlainString()) }
+    }
+
+    /** User chose "retry" on a parked/rejected change. */
+    suspend fun retry(entryId: String) {
+        val e = db.outbox().get(entryId) ?: return
+        db.outbox().upsert(e.copy(state = Outbox.State.PENDING.name, attempts = 0, nextAttemptAt = 0, errorCode = null))
+    }
+
+    /** User chose "keep theirs / discard mine": drop the change and restore the server's row locally. */
+    suspend fun discard(entryId: String) {
+        val e = db.outbox().get(entryId) ?: return
+        db.outbox().delete(entryId)
+        if (e.target == "transactions" || e.op == "rpc") {
+            val server = runCatching { remote.client.postgrestRow("transactions", e.recordId) }.getOrNull()
+            if (server == null || (server["deleted_at"] != null && server["deleted_at"] !is JsonNull)) db.ledger().deleteTransaction(e.recordId)
+            else db.ledger().upsertTransactions(listOf(json.decodeFromJsonElement<TransactionDto>(server).toEntity()))
+        }
     }
 
     /** Wipes local data (sign-out of a different user, or the 10th failed PIN). */

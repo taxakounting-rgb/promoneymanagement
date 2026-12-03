@@ -97,6 +97,9 @@ fun errorText(code: String): Int = when (code) {
     "possible_duplicate" -> R.string.error_possible_duplicate
     "invalid_pin" -> R.string.error_invalid_pin
     "wrong_pin" -> R.string.error_wrong_pin
+    "file_too_large" -> R.string.error_file_too_large
+    "already_matches" -> R.string.error_already_matches
+    "not_found" -> R.string.error_not_found
     else -> R.string.error_generic
 }
 

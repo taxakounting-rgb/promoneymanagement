@@ -42,6 +42,7 @@ class Prefs @Inject constructor(@ApplicationContext private val context: Context
     private val appLock = booleanPreferencesKey("app_lock")
     private val biometric = booleanPreferencesKey("biometric")
     private val verifyDismissed = booleanPreferencesKey("verify_dismissed")
+    private val welcomeSeen = booleanPreferencesKey("welcome_seen")
 
     val notificationToggles: Flow<Map<NotificationType, Boolean>> =
         context.store.data.map { p -> NotificationType.entries.associateWith { p[k(it)] ?: false } }
@@ -71,8 +72,15 @@ class Prefs @Inject constructor(@ApplicationContext private val context: Context
     val verifyBannerDismissed: Flow<Boolean> = context.store.data.map { it[verifyDismissed] ?: false }
     suspend fun dismissVerifyBanner() = context.store.edit { it[verifyDismissed] = true }
 
+    val welcomeSeenFlow: Flow<Boolean> = context.store.data.map { it[welcomeSeen] ?: false }
+    suspend fun setWelcomeSeen() = context.store.edit { it[welcomeSeen] = true }
+
     /** Stable per-install id used as user_devices.id. */
     suspend fun installId(): String = context.store.data.first()[installId] ?: UUID.randomUUID().toString().also { id -> context.store.edit { it[installId] = id } }
 
-    suspend fun clear() = context.store.edit { it.clear() }
+    /** Clears everything except the install id and the welcome flag. */
+    suspend fun clear() = context.store.edit { p ->
+        val id = p[installId]; val seen = p[welcomeSeen]
+        p.clear(); id?.let { p[installId] = it }; seen?.let { p[welcomeSeen] = it }
+    }
 }

@@ -40,6 +40,9 @@ class Repos @Inject constructor(
     val pins: PinStore,
     val auth: com.promoney.app.data.AuthRepository,
     val insights: com.promoney.app.data.repo.InsightsRepository,
+    val reports: com.promoney.app.data.repo.ReportsRepository,
+    val notifications: com.promoney.app.data.local.NotificationDao,
+    val outbox: com.promoney.app.data.local.OutboxDao,
 ) : ViewModel() {
     /** Runs a write; reports an error code (or null) to [done] on the main thread. */
     fun write(done: (String?) -> Unit = {}, block: suspend () -> Unit) {

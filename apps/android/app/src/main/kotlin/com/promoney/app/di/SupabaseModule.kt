@@ -11,6 +11,9 @@ import io.github.jan.supabase.auth.Auth
 import io.github.jan.supabase.auth.FlowType
 import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.postgrest.Postgrest
+import io.github.jan.supabase.serializer.KotlinXSerializer
+import io.github.jan.supabase.storage.Storage
+import com.promoney.app.data.remote.AppJson
 import javax.inject.Singleton
 
 @Module
@@ -33,5 +36,7 @@ object SupabaseModule {
                 autoLoadFromStorage = true
             }
             install(Postgrest)
+            install(Storage)
+            defaultSerializer = KotlinXSerializer(AppJson)
         }
 }

@@ -22,3 +22,16 @@ object BigDecimalSerializer : KSerializer<BigDecimal> {
 }
 
 typealias Dec = @kotlinx.serialization.Serializable(with = BigDecimalSerializer::class) BigDecimal
+
+/**
+ * The one JSON configuration for Supabase traffic. Rows carry more columns than
+ * the DTOs declare (user_id, created_at…), so unknown keys must be ignored;
+ * nulls are omitted on write so DB defaults apply. RowContractTest pins this
+ * against real rows dumped from the migrated database.
+ */
+val AppJson = kotlinx.serialization.json.Json {
+    ignoreUnknownKeys = true
+    explicitNulls = false
+    coerceInputValues = true
+    encodeDefaults = true
+}

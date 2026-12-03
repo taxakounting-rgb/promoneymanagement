@@ -23,6 +23,8 @@ work = "2.10.1"
 hiltWork = "1.2.0"
 mlkitText = "16.0.1"
 datastore = "1.1.7"
+robolectric = "4.14.1"
+androidxTestCore = "1.6.1"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -63,6 +65,10 @@ mlkit-text = { module = "com.google.mlkit:text-recognition", version.ref = "mlki
 datastore-preferences = { module = "androidx.datastore:datastore-preferences", version.ref = "datastore" }
 supabase-storage = { module = "io.github.jan-tennert.supabase:storage-kt" }
 junit4 = { module = "junit:junit", version = "4.13.2" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
+androidx-test-core = { module = "androidx.test:core-ktx", version.ref = "androidxTestCore" }
+ktor-client-mock = { module = "io.ktor:ktor-client-mock", version.ref = "ktor" }
+work-testing = { module = "androidx.work:work-testing", version.ref = "work" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

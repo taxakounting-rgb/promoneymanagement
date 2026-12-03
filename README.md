@@ -1,8 +1,8 @@
 # ProMoney Management
 
-Personal finance platform: **Web (Next.js PWA)**, **Android (Kotlin + Jetpack Compose)** and **iOS (Swift + SwiftUI)** on one **Supabase** backend, built entirely on **free-tier services**. English only. Default currency PKR; every ISO 4217 currency is supported.
+Personal finance platform: **Android (Kotlin + Jetpack Compose)** and **Web (Next.js PWA)** on one **Supabase** backend (iOS paused — Android first), built entirely on **free-tier services**. English only. Default currency PKR; every ISO 4217 currency is supported.
 
-> **Status: Phase 1 — Foundation, updated for brief v3.0 and awaiting approval.** Anyone can sign up instantly (name + email + password) on web, Android and iOS and is taken through a 4-step onboarding wizard to the dashboard. The finance engine and database are built and tested. Phase 2 (transactions, budgets, dashboard widgets on mobile) starts after review of [open decisions](docs/planning/open-decisions.md).
+> **Status:** the Android app covers every module of the brief (offline-first, exact money). It builds, lints, and passes its unit tests; it has not yet been run against a live Supabase project. Web v0.1 covers signup/onboarding/dashboard/accounts/transactions. Backend: 17 migrations, 159 pgTAP assertions.
 
 ## Start here
 | I want to… | Go to |
@@ -22,14 +22,14 @@ Personal finance platform: **Web (Next.js PWA)**, **Android (Kotlin + Jetpack Co
 | 2 | System architecture + component diagram | [docs/architecture.md](docs/architecture.md), [detail](docs/architecture/system-architecture.md) | review |
 | 3 | Repository structure | [docs/architecture/repository-structure.md](docs/architecture/repository-structure.md) | — |
 | 4 | ERD (all tables) | [docs/database/erd.md](docs/database/erd.md), generated from the migrated DB | generated |
-| 5 | PostgreSQL migrations with RLS | [backend/supabase/migrations](backend/supabase/migrations): 16 migrations, 54 tables + 1 view | ✅ 150/150 pgTAP assertions |
+| 5 | PostgreSQL migrations with RLS | [backend/supabase/migrations](backend/supabase/migrations): 17 migrations, 54 tables + 1 view | ✅ 159/159 pgTAP assertions |
 | 6 | OpenAPI spec (RPCs + all `/v1` Edge Functions) | [shared/api-contracts/openapi.yaml](shared/api-contracts/openapi.yaml) | ✅ Redocly lint valid |
 | 7 | Financial calculation spec | [shared/financial-specs](shared/financial-specs) (+ vectors + TS reference) | ✅ SQL ⇄ TS identical on 723 rows |
 | 8 | Design tokens (indigo-violet-cyan) | [shared/design-tokens](shared/design-tokens) → CSS / Kotlin / Swift | ✅ 111/111 WCAG AA pairs |
 | 9 | Free-service setup guide | [docs/setup.md](docs/setup.md), [docs/scaling.md](docs/scaling.md) | review |
 | 10 | Web signup → onboarding → dashboard | [apps/web](apps/web) | ✅ typecheck, tests, build; browser E2E vs stubbed API |
-| 11 | Android signup + onboarding wizard | [apps/android](apps/android) | ✅ `core` 14/14 tests · ⏳ `:app` compiles in CI only |
-| 12 | iOS signup + onboarding wizard | [apps/ios](apps/ios) | ⏳ not compiled yet: CI runs `swift test` + simulator build |
+| 11 | Android app (all modules) | [apps/android](apps/android) | ✅ builds (debug + minified release), lint clean, `core` 29/29, row-contract 4/4 |
+| 12 | iOS signup + onboarding wizard | [apps/ios](apps/ios) | ⏸ paused (Android first); never compiled |
 | 13 | Offline sync state machine | [docs/architecture/sync-state-machine.md](docs/architecture/sync-state-machine.md) | server side ✅ tested |
 | 14 | Testing strategy + critical cases | [docs/testing/testing-strategy.md](docs/testing/testing-strategy.md) | — |
 | 15 | Backlog with acceptance criteria | [docs/planning/backlog.md](docs/planning/backlog.md) | — |
@@ -43,7 +43,7 @@ Requirements: Node 22+, PostgreSQL 15+ with pgTAP, JDK 17+.
 export PGHOST=localhost PGPORT=5432 PGUSER=postgres   # superuser connection
 ```
 ```bash
-backend/supabase/scripts/test-local.sh                 # fresh DB → shim → 16 migrations → pgTAP
+backend/supabase/scripts/test-local.sh                 # fresh DB → shim → 17 migrations → pgTAP
 ```
 ```bash
 backend/supabase/scripts/sync-commit-order-check.sh    # sync guarantee with two concurrent sessions
@@ -64,7 +64,7 @@ cd apps/web && npm ci && npm run typecheck && npm test && npm run build
 testing/e2e/run-onboarding-e2e.sh                      # web signup → wizard in Chromium (needs Playwright)
 ```
 ```bash
-cd apps/android && ./gradlew -p core test              # Android domain rules (JDK only)
+cd apps/android && ./gradlew -p core test :app:testDebugUnitTest :app:assembleDebug   # Android: domain, contract, sync tests + APK
 ```
 ```bash
 swift test --package-path apps/ios/ProMoneyCore        # iOS domain rules (macOS or Linux)

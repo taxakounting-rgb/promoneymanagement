@@ -1,7 +1,21 @@
 # Changelog
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
-## [Unreleased] — Brief v3.0: direct signup, native onboarding, free-tier stack
+## [Unreleased] — Android app (full feature set)
+### Added
+- Android:
+  - all modules of the brief, as native Compose screens: dashboard, transactions, transfers and card payments, accounts and reconciliation, budgets, credit cards and statements, EMI plans, debts and payoff planner, savings goals, emergency fund, bills, subscriptions, recurring, calendar, reports with PDF/XLSX/CSV export, receipt OCR (ML Kit, review before save), smart insights with health-score breakdown, family sharing, document vault, notifications, settings, security (PIN + biometrics, devices, sessions), profile, data & privacy, sync status, categories, welcome slides;
+  - offline-first ledger: Room cache + outbox + `SyncEngine` (sync_pull feed, idempotent push, v3 backoff, three-way merge, money conflicts parked), WorkManager sync and on-device reminders;
+  - `core`: amortisation identical to SQL on all 723 fixture rows, health score, debt maths, payoff planner, budgets, recurrence, receipt parser, insights, CSV + dependency-free XLSX, outbox rules (29 tests).
+- `testing/fixtures/gen-row-fixtures.sh` + `RowContractTest`: every Android model decodes real rows dumped from the migrated database.
+- Robolectric `SyncEngineTest` (offline write → exactly one push, backoff, money conflict parked, merge, pull never overwrites pending edits).
+- CI runs Android unit tests; `amortization-rows.json` freshness check.
+### Fixed
+- **`fx_rate` infinite recursion** (migration `20261201001700`): with no stored rate, `fx_rate('USD','PKR')` called itself until "stack depth limit exceeded", so net worth failed for anyone holding a foreign-currency account before the first rate refresh. New pgTAP suite `080_fx_rates` (fails without the fix, passes with it).
+### Changed
+- iOS paused (Android first).
+
+## [0.2.0] — Brief v3.0: direct signup, native onboarding, free-tier stack
 ### Added
 - **Direct signup everywhere:** full name + email + password (8+) → signed in → 4-step onboarding (currency → first account → monthly budget, skippable → done) on web, Android and iOS. No phone, SMS/OTP, CAPTCHA or confirmation gate.
 - `20261201001600_v3_onboarding.sql`: `complete_onboarding()` (atomic, idempotent, RLS-respecting), optional `mark_email_verified()` with a JWT `amr` check + `profiles.email_verified_at`, `subcategories` view.

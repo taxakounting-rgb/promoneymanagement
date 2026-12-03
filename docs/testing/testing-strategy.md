@@ -21,6 +21,7 @@
 | pgTAP: rounding & amortisation | `050_rounding_amortization.test.sql` | ✅ 14/14 |
 | pgTAP: sync protocol | `060_sync.test.sql` | ✅ 12/12 |
 | pgTAP: v3 signup bootstrap, onboarding wizard, optional email verification | `070_onboarding.test.sql` | ✅ 27/27 |
+| pgTAP: FX direct / inverse / triangulated / stale / **no rate** (recursion regression) | `080_fx_rates.test.sql` | ✅ 9/9 |
 | One-paste setup SQL matches migrations and applies cleanly | `node backend/supabase/scripts/build-setup-sql.mjs --check` | ✅ |
 | Sync commit-order under real concurrency | `scripts/sync-commit-order-check.sh` | ✅ |
 | TS reference engine unit tests | `node --test shared/financial-specs/reference/reference.test.ts` | ✅ 8/8 |
@@ -29,8 +30,10 @@
 | Web unit tests (money, validation, **shared signup vectors**) | `cd apps/web && npm test` | ✅ 8/8 |
 | Web typecheck + production build | `npm run typecheck && npm run build` | ✅ |
 | Web signup → 4-step onboarding (Chromium, stubbed Supabase API) | `testing/e2e/run-onboarding-e2e.sh` (CI: `web.yml › e2e-onboarding`) | ✅ signup has only name/email/password; redirect to wizard; precision error; one RPC with exact strings `"1250.50"`/`"900"` |
-| Android `core` (signup vectors, amount parser, onboarding state machine, PIN policy) | `cd apps/android && ./gradlew -p core test` | ✅ 14/14 |
-| Android `:app` build + lint | `./gradlew :app:assembleDebug :app:lintDebug` (CI) | ⏳ first run in GitHub Actions |
+| Android `core` (validation, money, amortisation vs 723 SQL rows, health score vectors, debts, payoff, budgets, recurrence, OCR parser, CSV/XLSX, outbox rules) | `cd apps/android && ./gradlew -p core test` | ✅ 29/29 |
+| Android row contract (every DTO decodes real rows from the migrated DB; exact money; card payment is a transfer) | `./gradlew :app:testDebugUnitTest --tests '*RowContractTest'` | ✅ 4/4 |
+| Android sync engine (Robolectric + Room + mocked PostgREST: idempotent push, backoff, parked money conflicts, merge, pull vs pending) | `./gradlew :app:testDebugUnitTest --tests '*SyncEngineTest'` | see below |
+| Android `:app` build + lint + minified release | `./gradlew :app:assembleDebug :app:lintDebug :app:assembleRelease` | ✅ |
 | iOS `ProMoneyCore` (same vectors and rules) | `swift test --package-path apps/ios/ProMoneyCore` (CI, Linux + macOS) | ⏳ first run in GitHub Actions |
 | iOS app simulator build | `xcodegen generate && xcodebuild … build` (CI) | ⏳ first run in GitHub Actions |
 | OpenAPI lint | `npx @redocly/cli lint shared/api-contracts/openapi.yaml` | ✅ valid (warnings only) |

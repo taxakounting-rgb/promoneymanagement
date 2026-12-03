@@ -123,4 +123,7 @@
     <string name="error_possible_duplicate">This looks like a duplicate.</string>
     <string name="error_invalid_pin">PIN must be 4 to 6 digits.</string>
     <string name="error_wrong_pin">Wrong PIN.</string>
+    <string name="error_file_too_large">Files must be 25 MB or smaller.</string>
+    <string name="error_already_matches">Already matches the statement — nothing to adjust.</string>
+    <string name="error_not_found">Not found. It may have been deleted on another device.</string>
 </resources>
