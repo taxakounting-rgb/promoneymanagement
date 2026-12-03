@@ -32,7 +32,7 @@
 | Web signup → 4-step onboarding (Chromium, stubbed Supabase API) | `testing/e2e/run-onboarding-e2e.sh` (CI: `web.yml › e2e-onboarding`) | ✅ signup has only name/email/password; redirect to wizard; precision error; one RPC with exact strings `"1250.50"`/`"900"` |
 | Android `core` (validation, money, amortisation vs 723 SQL rows, health score vectors, debts, payoff, budgets, recurrence, OCR parser, CSV/XLSX, outbox rules) | `cd apps/android && ./gradlew -p core test` | ✅ 29/29 |
 | Android row contract (every DTO decodes real rows from the migrated DB; exact money; card payment is a transfer) | `./gradlew :app:testDebugUnitTest --tests '*RowContractTest'` | ✅ 4/4 |
-| Android sync engine (Robolectric + Room + mocked PostgREST: idempotent push, backoff, parked money conflicts, merge, pull vs pending) | `./gradlew :app:testDebugUnitTest --tests '*SyncEngineTest'` | see below |
+| Android sync engine (Robolectric + Room + mocked PostgREST: idempotent push, backoff, parked money conflicts, merge, pull vs pending) | `./gradlew :app:testDebugUnitTest --tests '*SyncEngineTest'` | ⏳ written, **not yet run**: Robolectric's Android framework jar could not be downloaded in the authoring sandbox (Maven Central HTTP 429 on 57 attempts). Runs in `android.yml` on GitHub Actions |
 | Android `:app` build + lint + minified release | `./gradlew :app:assembleDebug :app:lintDebug :app:assembleRelease` | ✅ |
 | iOS `ProMoneyCore` (same vectors and rules) | `swift test --package-path apps/ios/ProMoneyCore` (CI, Linux + macOS) | ⏳ first run in GitHub Actions |
 | iOS app simulator build | `xcodegen generate && xcodebuild … build` (CI) | ⏳ first run in GitHub Actions |

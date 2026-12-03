@@ -32,7 +32,7 @@ cp local.properties.example local.properties   # sdk.dir + PUBLIC Supabase URL/a
 ./gradlew -p core test                         # 29 domain tests (JDK only)
 ```
 ```bash
-./gradlew :app:testDebugUnitTest               # row-contract tests (real DB rows) + Robolectric sync-engine tests
+./gradlew :app:testDebugUnitTest               # row-contract tests (real DB rows, passing) + Robolectric sync-engine tests (not yet run — see testing-strategy)
 ```
 ```bash
 ./gradlew :app:assembleDebug :app:lintDebug    # debug APK in app/build/outputs/apk/debug
