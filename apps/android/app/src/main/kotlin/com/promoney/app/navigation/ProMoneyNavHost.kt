@@ -194,7 +194,7 @@ class StartViewModel @Inject constructor(
 @Composable
 fun ProMoneyRoot() {
     val start: StartViewModel = hiltViewModel()
-    val theme by start.prefs.themeFlow.collectAsState(initial = "dark")
+    val theme by start.prefs.themeFlow.collectAsState(initial = "light")
     val palette by start.prefs.paletteFlow.collectAsState(initial = com.promoney.core.theme.Palettes.DEFAULT)
     val animationsOn by start.prefs.animationsFlow.collectAsState(initial = true)
     val context = LocalContext.current
@@ -202,7 +202,7 @@ fun ProMoneyRoot() {
     val systemMotion = remember {
         android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
     }
-    val dark = when (theme) { "light" -> false; "system" -> isSystemInDarkTheme(); else -> true }
+    val dark = when (theme) { "dark" -> true; "system" -> isSystemInDarkTheme(); else -> false }
     // Status/navigation bar icons follow the app theme, not the system theme.
     val view = androidx.compose.ui.platform.LocalView.current
     androidx.compose.runtime.SideEffect {
@@ -219,7 +219,7 @@ fun ProMoneyRoot() {
     }
 }
 
-private val TOP_LEVEL = setOf(R.HOME, R.TXNS, R.PLAN, R.MORE)
+private val TOP_LEVEL = setOf(R.HOME, R.STATS, R.PLAN, R.MORE)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -233,7 +233,6 @@ fun ProMoneyNavHost(nav: NavHostController = rememberNavController(), start: Sta
     val bio by start.prefs.biometricEnabled.collectAsState(initial = false)
     var locked by remember { mutableStateOf(true) }
     var backgroundedAt by remember { mutableLongStateOf(0L) }
-    var addSheet by remember { mutableStateOf(false) }
 
     // Re-lock after 60 s in the background.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -278,34 +277,28 @@ fun ProMoneyNavHost(nav: NavHostController = rememberNavController(), start: Sta
         Scaffold(
             snackbarHost = { SnackbarHost(snack) },
             bottomBar = {
-                if (showBar) NavigationBar {
-                    listOf(Triple(R.HOME, "Home", Icons.Filled.Home), Triple(R.TXNS, "Transactions", Icons.AutoMirrored.Filled.List), Triple("add", "Add", Icons.Filled.AddCircle),
-                        Triple(R.PLAN, "Plan", Icons.Filled.PieChart), Triple(R.MORE, "More", Icons.Filled.Menu)).forEach { (r, label, icon) ->
-                        NavigationBarItem(selected = route == r, onClick = {
-                            if (r == "add") addSheet = true
-                            else nav.navigate(r) { popUpTo(R.HOME) { saveState = true }; launchSingleTop = true; restoreState = true }
-                        }, icon = { Icon(icon, null) }, label = { Text(label) })
-                    }
-                }
+                if (showBar) com.promoney.app.ui.shell.ProMoneyBottomBar(route,
+                    onTab = { r -> nav.navigate(r) { popUpTo(R.HOME) { saveState = true }; launchSingleTop = true; restoreState = true } },
+                    onAdd = { go(R.txnNew("expense")) })
             },
         ) { pad ->
             Box(Modifier.padding(bottom = if (showBar) pad.calculateBottomPadding() else androidx.compose.ui.unit.Dp(0f))) {
                 val motion = com.promoney.app.ui.theme.LocalMotion.current
-                fun isTab(r: String?) = r in TOP_LEVEL
                 NavHost(
                     navController = nav, startDestination = first,
-                    // Forward: slide in from the right + fade. Back: reverse. Between tabs: cross-fade only.
+                    // Every screen fades in while sliding up a little (0.22 s, ease). Leaving screens just fade.
                     enterTransition = {
                         if (!motion) androidx.compose.animation.EnterTransition.None
-                        else if (isTab(initialState.destination.route) && isTab(targetState.destination.route)) androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220))
-                        else androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(260)) + androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(300)) { it / 6 }
+                        else androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
+                            androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { it / 24 }
                     },
-                    exitTransition = { if (!motion) androidx.compose.animation.ExitTransition.None else androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200)) },
-                    popEnterTransition = { if (!motion) androidx.compose.animation.EnterTransition.None else androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)) },
-                    popExitTransition = {
-                        if (!motion) androidx.compose.animation.ExitTransition.None
-                        else androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200)) + androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(260)) { it / 6 }
+                    exitTransition = { if (!motion) androidx.compose.animation.ExitTransition.None else androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160)) },
+                    popEnterTransition = {
+                        if (!motion) androidx.compose.animation.EnterTransition.None
+                        else androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)) +
+                            androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(220)) { it / 24 }
                     },
+                    popExitTransition = { if (!motion) androidx.compose.animation.ExitTransition.None else androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160)) },
                 ) {
                     composable(Routes.WELCOME) { WelcomeSlides { scope.launch { start.prefs.setWelcomeSeen() }; nav.navigate(Routes.SIGNUP) { popUpTo(0) { inclusive = true } } } }
                     composable(Routes.SIGNUP) {
@@ -317,7 +310,8 @@ fun ProMoneyNavHost(nav: NavHostController = rememberNavController(), start: Sta
                     composable(Routes.ONBOARDING) { OnboardingScreen(onFinished = { nav.navigate(R.HOME) { popUpTo(0) { inclusive = true } } }) }
 
                     composable(R.HOME) { DashboardScreen(::go) }
-                    composable(R.TXNS) { TransactionsScreen(::go) }
+                    composable(R.TXNS) { TransactionsScreen(::go, ::back) }
+                    composable(R.STATS) { com.promoney.app.ui.reports.StatsScreen(::go) }
                     composable(R.PLAN) { PlanHub(::go) }
                     composable(R.MORE) { MoreHub(::go) }
 
@@ -328,7 +322,7 @@ fun ProMoneyNavHost(nav: NavHostController = rememberNavController(), start: Sta
                         navArgument("refundOf") { type = NavType.StringType; nullable = true; defaultValue = null },
                     )) { e ->
                         val a = e.arguments!!
-                        TxnFormScreen(::back, a.getString("kind") ?: "expense", null, a.getString("ocr"), a.getString("account"), a.getString("refundOf"))
+                        TxnFormScreen(::back, a.getString("kind") ?: "expense", null, a.getString("ocr"), a.getString("account"), a.getString("refundOf"), ::go)
                     }
                     composable("txn/edit/{id}") { e -> TxnFormScreen(::back, editId = e.arguments!!.getString("id")) }
                     composable("txn/{id}") { e -> TxnDetailScreen(e.arguments!!.getString("id")!!, ::back, ::go) }
@@ -388,16 +382,6 @@ fun ProMoneyNavHost(nav: NavHostController = rememberNavController(), start: Sta
                     composable(R.TAGS) { com.promoney.app.ui.txn.TagsScreen(::back, ::go) }
                     composable(R.SYNC) { SyncScreen(::back) }
                     composable(R.CATEGORIES) { CategoriesScreen(::back) }
-                }
-            }
-        }
-
-        if (addSheet) ModalBottomSheet(onDismissRequest = { addSheet = false }) {
-            Column(Modifier.padding(bottom = androidx.compose.ui.unit.Dp(24f))) {
-                listOf(Triple("Expense", Icons.Filled.ArrowUpward, R.txnNew("expense")), Triple("Income", Icons.Filled.ArrowDownward, R.txnNew("income")),
-                    Triple("Transfer", Icons.AutoMirrored.Filled.CompareArrows, R.transfer()), Triple("Pay credit card", Icons.Filled.CreditCard, R.transfer("card_payment")),
-                    Triple("Scan receipt", Icons.Filled.DocumentScanner, R.SCAN)).forEach { (label, icon, r) ->
-                    ListRow(label, onClick = { addSheet = false; go(r) }, leading = icon)
                 }
             }
         }

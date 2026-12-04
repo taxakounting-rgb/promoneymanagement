@@ -32,6 +32,7 @@ class AccountRepository @Inject constructor(
 ) {
     // ------------------------------------------------------------------ profile & settings
     suspend fun profile(): ProfileDto? = remote.userId?.let { remote.one<ProfileDto>("profiles", it) }
+    val email: String? get() = remote.userEmail
     suspend fun settings(): SettingsDto? = remote.list<SettingsDto>("user_settings").firstOrNull()
     suspend fun updateProfile(p: ProfileDto, name: String, country: String, timezone: String) =
         remote.update("profiles", p.id, p.version, row("display_name" to name, "country_code" to country, "timezone" to timezone))

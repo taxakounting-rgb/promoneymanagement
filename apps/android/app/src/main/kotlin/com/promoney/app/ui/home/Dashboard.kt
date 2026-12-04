@@ -11,6 +11,24 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.NotificationsNone
+import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.PieChart
+import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material.icons.filled.CallReceived
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.unit.sp
+import com.promoney.app.ui.components.pressable
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.foundation.layout.fillMaxSize
@@ -69,9 +87,11 @@ fun SyncChip(go: (String) -> Unit) {
 @Composable
 fun DashboardScreen(go: (String) -> Unit) {
     val r = repos()
+    val fc = LocalFinanceColors.current
     val accounts by r.ledger.accounts.collectAsState(initial = null)
-    val recent by r.ledger.recent(8).collectAsState(initial = emptyList())
+    val recent by r.ledger.recent(5).collectAsState(initial = emptyList())
     val categories by r.ledger.categories.collectAsState(initial = emptyList())
+    val unread by r.notifications.observeUnread().collectAsState(initial = 0)
     val verifyDismissed by r.prefs.verifyBannerDismissed.collectAsState(initial = true)
     var verifySent by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -99,15 +119,15 @@ fun DashboardScreen(go: (String) -> Unit) {
             health = runCatching { r.insights.healthScore(reporting) }.getOrNull(),
         )
     }
+    val p = (profile.state as? Load.Ready)?.value?.first
 
-    ScreenScaffold("ProMoney", actions = {
-        SyncChip(go)
-        IconButton(onClick = { go(R.NOTIFICATIONS) }) { Icon(Icons.Filled.Notifications, "Notifications") }
-    }) { pad ->
+    androidx.compose.material3.Scaffold(containerColor = MaterialTheme.colorScheme.background) { pad ->
         LoadContent(if (accounts == null) Load.Loading else Load.Ready(accounts!!), onRetry = { extras.refresh(); profile.refresh() }, padding = pad, refreshing = extras.refreshing) { accts ->
-            val p = (profile.state as? Load.Ready)?.value?.first
-            ListBody {
-                if (p != null && p.emailVerifiedAt == null && !verifyDismissed) item {
+            androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                item(key = "header") { HomeHeader(p?.displayName, unread, go) }
+                if (p != null && p.emailVerifiedAt == null && !verifyDismissed) item(key = "verify") {
                     SectionCard {
                         Text(if (verifySent) "Check your inbox for a link from ProMoney." else "Verify your email to make account recovery easier. This is optional.")
                         Row {
@@ -116,11 +136,6 @@ fun DashboardScreen(go: (String) -> Unit) {
                         }
                     }
                 }
-                if (accts.isEmpty()) {
-                    item { EmptyState("Let’s set up your money", "Add your first account to start tracking.", "Add account") { go(R.ACCOUNT_NEW) } }
-                    return@ListBody
-                }
-                val ex = (extras.state as? Load.Ready)?.value
                 update?.let { (cfg, required) -> if (!required && dismissedUpdate != cfg.latestVersion) item(key = "update") {
                     SectionCard("Update available · ${cfg.latestVersion}") {
                         Text(cfg.updateMessage ?: "A newer version of ProMoney is available.", style = MaterialTheme.typography.bodyMedium)
@@ -130,9 +145,21 @@ fun DashboardScreen(go: (String) -> Unit) {
                         }
                     }
                 } }
+                if (accts.isEmpty()) {
+                    item { EmptyState("Let’s set up your money", "Add your first account to start tracking.", "Add account") { go(R.ACCOUNT_NEW) } }
+                    return@LazyColumn
+                }
+                val ex = (extras.state as? Load.Ready)?.value
+                item(key = "hero") { BalanceHero(accts, reporting, ex) { go(R.ACCOUNTS) } }
+                item(key = "actions") { QuickActions(go) }
+                item(key = "last-header") { com.promoney.app.ui.components.SectionHeader("Last Transactions", "See all") { go(R.TXNS) } }
+                item(key = "last") {
+                    com.promoney.app.ui.components.PlainCard(padding = 8.dp) {
+                        if (recent.isEmpty()) Text("No transactions yet. Tap + to add your first one.", color = fc.muted, modifier = Modifier.padding(12.dp))
+                        recent.forEach { t -> TxnRow(t, categories.firstOrNull { it.id == t.categoryId }?.name, accts.firstOrNull { it.id == t.accountId }?.name) { go(R.txn(t.id)) } }
+                    }
+                }
                 for (w in layout.filter { it.visible }) when (w.id) {
-                    "net_worth" -> item(key = w.id) { NetWorthCard(accts, reporting, ex) }
-                    "month" -> item(key = w.id) { MonthCard(ex?.flow, reporting, month) { go(R.TXNS) } }
                     "health" -> ex?.health?.score?.let { score -> item(key = w.id) {
                         SectionCard("Financial health", trailing = { TextButton(onClick = { go(R.INSIGHTS) }) { Text("Breakdown") } }) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -165,14 +192,125 @@ fun DashboardScreen(go: (String) -> Unit) {
                             v.lines.take(4).forEach { BudgetBar(it.name, it.status, v.budget.currencyCode) }
                         }
                     } }
-                    "recent" -> item(key = w.id) {
-                        SectionCard("Recent transactions", trailing = { TextButton(onClick = { go(R.TXNS) }) { Text("View all") } }) {
-                            if (recent.isEmpty()) Text("No transactions yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            recent.forEach { t -> TxnRow(t, categories.firstOrNull { it.id == t.categoryId }?.name, accts.firstOrNull { it.id == t.accountId }?.name) { go(R.txn(t.id)) } }
-                        }
-                    }
                 }
-                item(key = "customize") { TextButton(onClick = { go(R.DASHBOARD_LAYOUT) }, modifier = Modifier.fillMaxWidth()) { Text("Customize dashboard") } }
+                item(key = "customize") { TextButton(onClick = { go(R.DASHBOARD_LAYOUT) }, modifier = Modifier.fillMaxWidth()) { Text("Customize home") } }
+            }
+        }
+    }
+}
+
+/** Avatar with initials, "Hello, <first name> / Welcome Back", sync status and the bell (red dot when unread). */
+@Composable
+private fun HomeHeader(name: String?, unread: Int, go: (String) -> Unit) {
+    val fc = LocalFinanceColors.current
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        androidx.compose.foundation.layout.Box(Modifier.clip(androidx.compose.foundation.shape.CircleShape).pressable(label = "Profile") { go(R.PROFILE) }) {
+            com.promoney.app.ui.components.Avatar(name, 46.dp)
+        }
+        androidx.compose.foundation.layout.Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Hello, ${name?.trim()?.substringBefore(' ')?.ifBlank { null } ?: "there"}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+            Text("Welcome Back", style = MaterialTheme.typography.bodySmall, color = fc.muted)
+        }
+        SyncDot(go)
+        androidx.compose.foundation.layout.Box(Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surface)
+            .pressable(label = if (unread > 0) "Notifications, $unread unread" else "Notifications") { go(R.NOTIFICATIONS) }, contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.NotificationsNone, null, tint = MaterialTheme.colorScheme.onSurface)
+            if (unread > 0) androidx.compose.foundation.layout.Box(Modifier.align(Alignment.TopEnd).padding(11.dp).size(9.dp)
+                .clip(androidx.compose.foundation.shape.CircleShape).background(androidx.compose.ui.graphics.Color(0xFFE03131)))
+        }
+    }
+}
+
+/** Small sync indicator next to the bell (tap for the Sync screen). */
+@Composable
+private fun SyncDot(go: (String) -> Unit) {
+    val r = repos()
+    val status by r.sync.status.collectAsState()
+    val fc = LocalFinanceColors.current
+    val (icon, label, color) = when (status) {
+        SyncEngine.Status.Idle -> Triple(Icons.Filled.CloudDone, "Synced", fc.income)
+        SyncEngine.Status.Syncing -> Triple(Icons.Filled.Sync, "Syncing", MaterialTheme.colorScheme.primary)
+        is SyncEngine.Status.Offline -> Triple(Icons.Filled.CloudOff, "Offline", fc.warning)
+        is SyncEngine.Status.Error -> Triple(Icons.Filled.ErrorOutline, "Sync error", fc.expense)
+        SyncEngine.Status.AuthRequired -> Triple(Icons.Filled.ErrorOutline, "Sign in needed", fc.expense)
+    }
+    IconButton(onClick = { go(R.SYNC) }) { Icon(icon, label, tint = color) }
+}
+
+/** Hero card: deep navy gradient, balance (net worth), brand row, and Income | Expenses | Budget strip. */
+@Composable
+internal fun BalanceHero(accts: List<AccountUi>, currency: String, ex: Extras?, open: () -> Unit) {
+    val white = androidx.compose.ui.graphics.Color.White
+    val soft = androidx.compose.ui.graphics.Color(0xFFC7D9FF)
+    val nw = ex?.netWorth
+    val balance = nw?.netWorth ?: accts.filter { it.currency == currency && it.entity.includeInNetWorth && !it.archived }.fold(BigDecimal.ZERO) { s, a -> s + a.balance }
+    com.promoney.app.ui.components.EnterAnimated {
+        Column(Modifier.fillMaxWidth()
+            .shadow(18.dp, RoundedCornerShape(24.dp), ambientColor = androidx.compose.ui.graphics.Color(0x551A56DB), spotColor = androidx.compose.ui.graphics.Color(0x661A56DB))
+            .clip(RoundedCornerShape(24.dp))
+            .background(androidx.compose.ui.graphics.Brush.linearGradient(com.promoney.app.ui.theme.HeroGradient))
+            .pressable(label = "Open accounts", onClick = open)
+            .padding(20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.CreditCard, null, tint = soft, modifier = Modifier.size(18.dp))
+                androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
+                Text("Your Balance", color = soft, style = MaterialTheme.typography.labelLarge)
+            }
+            androidx.compose.foundation.layout.Spacer(Modifier.height(6.dp))
+            com.promoney.app.ui.components.AnimatedAmount(balance, currency,
+                style = com.promoney.app.ui.theme.AmountStyle.copy(fontSize = 40.sp, fontWeight = FontWeight.Black, lineHeight = 46.sp), fixedColor = white)
+            if (nw == null) Text("Offline · $currency accounts only", color = soft, style = MaterialTheme.typography.bodySmall)
+            else if (!nw.missingRates.isNullOrEmpty()) Text("Not included (no exchange rate yet): ${nw.missingRates.joinToString()}", color = soft, style = MaterialTheme.typography.bodySmall)
+            androidx.compose.foundation.layout.Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(com.promoney.app.R.drawable.ic_shield_logo), null, Modifier.size(22.dp))
+                androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
+                Text("ProMoney", color = white, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+            }
+            androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 14.dp), color = white.copy(alpha = 0.18f))
+            val flow = ex?.flow
+            val budgetPct = ex?.budget?.total?.percentUsed
+            Row(Modifier.fillMaxWidth()) {
+                HeroStat(Icons.Filled.ArrowDownward, "Income", flow?.let { "+" + com.promoney.core.money.MoneyFormat.compact(it.income) } ?: "—", Modifier.weight(1f))
+                HeroStat(Icons.Filled.ArrowUpward, "Expenses", flow?.let { "−" + com.promoney.core.money.MoneyFormat.compact(it.netExpenses) } ?: "—", Modifier.weight(1f))
+                HeroStat(Icons.Filled.PieChart, "Budget", budgetPct?.let { "${it.setScale(0, java.math.RoundingMode.HALF_EVEN).toPlainString()}%" } ?: "—", Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroStat(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, value: String, modifier: Modifier) {
+    val soft = androidx.compose.ui.graphics.Color(0xFFC7D9FF)
+    Column(modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = soft, modifier = Modifier.size(14.dp))
+            androidx.compose.foundation.layout.Spacer(Modifier.width(4.dp))
+            Text(label, color = soft, style = MaterialTheme.typography.labelMedium)
+        }
+        Text(value, color = androidx.compose.ui.graphics.Color.White, style = com.promoney.app.ui.theme.AmountStyle.copy(fontSize = 17.sp, fontWeight = FontWeight.ExtraBold), maxLines = 1)
+    }
+}
+
+/** Transfer · Voucher (scan a receipt) · Request (money owed to you) · Send (pay a credit card). */
+@Composable
+internal fun QuickActions(go: (String) -> Unit) {
+    data class A(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val tint: com.promoney.app.ui.theme.Tint, val route: String)
+    val actions = listOf(
+        A("Transfer", Icons.AutoMirrored.Filled.CompareArrows, com.promoney.app.ui.theme.tint { blue(it) }, R.transfer()),
+        A("Voucher", Icons.Filled.DocumentScanner, com.promoney.app.ui.theme.tint { violet(it) }, R.SCAN),
+        A("Request", Icons.Filled.CallReceived, com.promoney.app.ui.theme.tint { amber(it) }, R.DEBTS),
+        A("Send", Icons.AutoMirrored.Filled.Send, com.promoney.app.ui.theme.tint { pink(it) }, R.transfer("card_payment")),
+    )
+    com.promoney.app.ui.components.PlainCard(padding = 12.dp) {
+        Row(Modifier.fillMaxWidth()) {
+            actions.forEach { a ->
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).pressable(label = a.label) { go(a.route) }.padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    com.promoney.app.ui.components.IconTile(a.icon, a.tint)
+                    Text(a.label, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 6.dp))
+                }
             }
         }
     }
@@ -185,36 +323,6 @@ data class Extras(
     val budget: com.promoney.app.data.repo.PlanningRepository.BudgetView?,
     val health: com.promoney.core.finance.HealthScore.Result?,
 )
-
-@Composable
-private fun NetWorthCard(accts: List<AccountUi>, currency: String, ex: Extras?) {
-    SectionCard("Net worth") {
-        val nw = ex?.netWorth
-        if (nw != null) {
-            com.promoney.app.ui.components.AnimatedAmount(nw.netWorth, currency, style = MaterialTheme.typography.headlineMedium.copy(fontFamily = com.promoney.app.ui.theme.MoneyFont))
-            KeyMoney("Assets", nw.assets, currency)
-            KeyMoney("Liabilities", nw.liabilities, currency)
-            if (!nw.missingRates.isNullOrEmpty()) Text("Not included — no exchange rate yet for: ${nw.missingRates.joinToString()}", style = MaterialTheme.typography.bodySmall, color = LocalFinanceColors.current.warning)
-            if (nw.staleRates) Text("Some exchange rates are more than 3 days old.", style = MaterialTheme.typography.bodySmall, color = LocalFinanceColors.current.warning)
-        } else {
-            // Offline: same-currency accounts only, from the local ledger.
-            val same = accts.filter { it.currency == currency && it.entity.includeInNetWorth && !it.archived }
-            com.promoney.app.ui.components.AnimatedAmount(same.fold(BigDecimal.ZERO) { s, a -> s + a.balance }, currency, style = MaterialTheme.typography.headlineMedium.copy(fontFamily = com.promoney.app.ui.theme.MoneyFont))
-            Text("Offline · $currency accounts only", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-@Composable
-private fun MonthCard(flow: com.promoney.app.data.repo.InsightsRepository.MonthTotals?, currency: String, month: LocalDate, open: () -> Unit) {
-    SectionCard("This month (${month.month.name.lowercase().replaceFirstChar { it.uppercase() }})", trailing = { TextButton(onClick = open) { Text("Details") } }) {
-        if (flow == null) { Text("Calculating…"); return@SectionCard }
-        KeyMoney("Income", flow.income, currency, colorBySign = true)
-        KeyMoney("Expenses (after refunds)", flow.netExpenses.negate(), currency, colorBySign = true)
-        KeyMoney("Net cash flow", flow.income - flow.netExpenses, currency, colorBySign = true)
-        Text("Transfers and card payments are not counted as income or expenses.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
 
 @Composable
 fun BudgetBar(name: String, s: Budgets.Status, currency: String) {
@@ -231,10 +339,7 @@ fun BudgetBar(name: String, s: Budgets.Status, currency: String) {
 }
 
 
-private val WIDGET_NAMES = mapOf(
-    "net_worth" to "Net worth", "month" to "This month", "health" to "Financial health", "accounts" to "Accounts",
-    "cards" to "Credit cards", "budget" to "Budget", "recent" to "Recent transactions",
-)
+private val WIDGET_NAMES = mapOf("health" to "Financial health", "accounts" to "Accounts", "cards" to "Credit cards", "budget" to "Budget")
 
 /** Show, hide and reorder dashboard cards (saved on this device). */
 @Composable
@@ -243,10 +348,10 @@ fun DashboardLayoutScreen(back: () -> Unit) {
     val raw by r.prefs.dashboardLayoutFlow.collectAsState(initial = null)
     val items = com.promoney.core.ui.DashboardLayout.parse(raw)
     fun save(l: List<com.promoney.core.ui.DashboardLayout.Item>) = r.write { r.prefs.setDashboardLayout(com.promoney.core.ui.DashboardLayout.serialize(l)) }
-    com.promoney.app.ui.components.ScreenScaffold("Customize dashboard", onBack = back) { pad ->
+    com.promoney.app.ui.components.ScreenScaffold("Customize home", onBack = back) { pad ->
         androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize().padding(pad), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            item { Text("Turn cards on or off and move them up or down. Saved on this device.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            item { Text("Your balance, quick actions and last transactions are always shown. Turn the cards below them on or off and move them up or down. Saved on this device.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             items(items.size, key = { items[it].id }) { i ->
                 val w = items[i]
                 androidx.compose.material3.Card(Modifier.fillMaxWidth().then(if (LocalMotion.current) Modifier.animateItem() else Modifier)) {

@@ -54,7 +54,7 @@ class Prefs @Inject constructor(@ApplicationContext private val context: Context
     suspend fun isOn(t: NotificationType) = context.store.data.first()[k(t)] ?: false
 
     /** dark (default) · light · system */
-    val themeFlow: Flow<String> = context.store.data.map { it[theme] ?: "dark" }
+    val themeFlow: Flow<String> = context.store.data.map { it[theme] ?: "light" }
     suspend fun setTheme(v: String) = context.store.edit { it[theme] = v }
 
     /** Colour palette id (core Palettes): indigo, emerald, ocean, rose, violet, amber, teal, midnight. */

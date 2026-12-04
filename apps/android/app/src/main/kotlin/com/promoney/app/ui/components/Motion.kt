@@ -44,9 +44,11 @@ fun EnterAnimated(content: @Composable () -> Unit) {
  * are display-only; the final frame is always the exact stored amount.
  */
 @Composable
-fun AnimatedAmount(amount: BigDecimal, currency: String, style: TextStyle = AmountStyle, colorBySign: Boolean = false, minorUnits: Int = 2) {
+fun AnimatedAmount(amount: BigDecimal, currency: String, style: TextStyle = AmountStyle, colorBySign: Boolean = false, minorUnits: Int = 2,
+                   fixedColor: androidx.compose.ui.graphics.Color? = null) {
     val fc = LocalFinanceColors.current
     val color = when {
+        fixedColor != null -> fixedColor
         !colorBySign -> MaterialTheme.colorScheme.onSurface
         amount.signum() > 0 -> fc.income
         amount.signum() < 0 -> fc.expense

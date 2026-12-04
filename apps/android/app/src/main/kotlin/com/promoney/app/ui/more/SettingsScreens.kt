@@ -95,7 +95,7 @@ fun SettingsScreen(back: () -> Unit, go: (String) -> Unit) {
     val context = LocalContext.current
     val toast = LocalToaster.current
     val toggles by r.prefs.notificationToggles.collectAsState(initial = emptyMap())
-    val theme by r.prefs.themeFlow.collectAsState(initial = "dark")
+    val theme by r.prefs.themeFlow.collectAsState(initial = "light")
     val palette by r.prefs.paletteFlow.collectAsState(initial = com.promoney.core.theme.Palettes.DEFAULT)
     val animations by r.prefs.animationsFlow.collectAsState(initial = true)
     val isDark = com.promoney.app.ui.theme.LocalFinanceColors.current.isDark
@@ -110,7 +110,7 @@ fun SettingsScreen(back: () -> Unit, go: (String) -> Unit) {
                     Text("Colour theme", style = MaterialTheme.typography.labelLarge)
                     com.promoney.app.ui.components.PalettePicker(palette, isDark) { v -> r.write { r.prefs.setPalette(v) } }
                     Text("Mode", style = MaterialTheme.typography.labelLarge)
-                    Chips(listOf("dark", "light", "system"), theme, ::pretty) { v -> r.write { r.prefs.setTheme(v); s?.let { r.account.setTheme(it, v) } } }
+                    Chips(listOf("light", "dark", "system"), theme, ::pretty) { v -> r.write { r.prefs.setTheme(v); s?.let { r.account.setTheme(it, v) } } }
                     com.promoney.app.ui.components.ThemePreview()
                     SwitchRow("Animations", animations, "Smooth transitions and effects. Also off when your phone's “Remove animations” is on.") { v -> r.write { r.prefs.setAnimations(v) } }
                     SwitchRow("Lakh / crore grouping", lakh, "12,50,000 instead of 1,250,000") { v -> r.write { r.prefs.setLakh(v) } }
@@ -298,8 +298,8 @@ fun SyncScreen(back: () -> Unit) {
             item {
                 SectionCard("Status") {
                     KeyValue("State", when (val s = status) {
-                        SyncEngine.Status.Idle -> "Synced ✓"; SyncEngine.Status.Syncing -> "Syncing…"
-                        is SyncEngine.Status.Offline -> "Offline — ${s.pending} pending"; is SyncEngine.Status.Error -> "Error ✗ (${s.code})"
+                        SyncEngine.Status.Idle -> "Synced"; SyncEngine.Status.Syncing -> "Syncing…"
+                        is SyncEngine.Status.Offline -> "Offline — ${s.pending} pending"; is SyncEngine.Status.Error -> "Error (${s.code})"
                         SyncEngine.Status.AuthRequired -> "Sign in again"
                     })
                     KeyValue("Last synced", last?.take(19)?.replace('T', ' ') ?: "never")

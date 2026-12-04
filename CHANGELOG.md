@@ -2,6 +2,35 @@
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased] — Android app (full feature set)
+### Changed — Android app 0.3.0 (versionCode 3): redesign
+- **New look ("ProMoney Blue"):** the new default palette. The light background is #F0F4FF with white cards and #1A56DB as the primary colour, plus a navy dark mode. The 8 older palettes are still in Settings › Appearance. Light is now the default; dark and "system" are still available.
+- **Font:** Plus Jakarta Sans everywhere, including amounts with tabular figures (SIL OFL 1.1). It replaces Inter and JetBrains Mono.
+- **Bottom navigation:** Home · Stats · **+** · Plan · More (72 dp). The centre button is a 56 dp gradient button that opens Add Transaction straight away; there is no in-between sheet any more.
+- **Splash / welcome:** a blue gradient with a card illustration and a "Get Started" button.
+- **Home:**
+  - a greeting with initials;
+  - a gradient balance card showing net worth, this month's income and expenses (compact K/M) and budget used %;
+  - quick actions (Transfer, Voucher = scan receipt, Request = debts & loans, Send = pay card);
+  - the last 5 transactions with "See all".
+  The optional cards (budget, health, accounts, cards) and "Customize home" are kept.
+- **Statistics screen (new):** an Income/Expenses toggle and a Weekly/Monthly/Yearly toggle. It shows a smooth line chart with a tooltip on the highest point, totals, and the matching transactions. The figures come from the local ledger; transfers are excluded and refunds reduce expenses (`core` `StatsSeries`).
+- **Add Transaction:**
+  - Expense / Income / Transfer toggle;
+  - a large amount field;
+  - a 4-column category grid with icons (single choice; the rest under "More");
+  - a gradient "Save Transaction" button.
+  After saving, a "Transaction saved successfully" toast appears and the app returns to Home.
+- **Plan and More:** grouped white cards with 44×44 rounded icon tiles; a gradient Plan header; a profile card on More.
+- **Design system:**
+  - 20 dp cards with a soft shadow;
+  - a press-scale effect on tappable items;
+  - screens fade and slide up in 220 ms;
+  - category icons and colours matched by name.
+  No emojis anywhere, including notifications.
+- **Logo:** a blue gradient and a white shield "P" mark. The launcher, splash and web icons were regenerated.
+### Fixed — Android app 0.3.0
+- `SyncEngineTest` now runs and passes (5/5). Robolectric downloads from a Maven mirror, the test uses an in-memory PKCE cache, and array upsert bodies are read correctly.
+- The Light-theme warning colour on the new palette was below 4.5:1 contrast; it was darkened to #A14A07.
 ### Added — Android app 0.2.0 (versionCode 2)
 - **Colour themes:** 8 palettes (Indigo, Emerald, Ocean, Rose, Violet, Amber, Teal, Midnight), each in dark and light, with a live preview in Settings › Appearance. `core` `PalettesTest` checks every text/money colour against WCAG AA on every surface.
 - **Animations:** screen transitions, cards fade/slide in, amounts count up, progress bars fill, list items animate. One switch turns them off; they are also off when the phone's "Remove animations" is on.

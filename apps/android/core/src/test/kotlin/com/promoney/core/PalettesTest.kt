@@ -33,6 +33,6 @@ class PalettesTest {
     fun `ids are unique and default exists`() {
         assertEquals(Palettes.all.size, Palettes.all.map { it.id }.toSet().size)
         assertTrue(Palettes.all.size >= 8)
-        assertEquals("indigo", Palettes.byId("does-not-exist").id)
+        assertEquals("promoney", Palettes.byId("does-not-exist").id)
     }
 }

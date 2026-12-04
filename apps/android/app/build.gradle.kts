@@ -27,8 +27,8 @@ android {
         applicationId = "com.promoney.app"   // D-13: confirm before first Play release (cannot change later)
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "SUPABASE_URL", "\"${publicConfig("SUPABASE_URL", "https://example.supabase.co")}\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"${publicConfig("SUPABASE_ANON_KEY", "public-anon-key-not-set")}\"")
@@ -65,6 +65,9 @@ android {
     }
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        // Robolectric downloads its android-all jar at test time; Google's Maven Central mirror
+        // avoids the HTTP 429 rate limits repo1.maven.org applies to CI and cloud machines.
+        unitTests.all { it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2") }
     }
     buildFeatures {
         compose = true

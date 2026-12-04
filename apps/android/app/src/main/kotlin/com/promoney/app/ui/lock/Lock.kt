@@ -11,8 +11,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material3.Icon
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import com.promoney.app.ui.components.pressable
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -98,34 +108,68 @@ fun LockScreen(biometric: Boolean, onUnlocked: () -> Unit, onAccountLocked: () -
     }
 }
 
-/** First-launch introduction (3 slides) before signup. */
+/** First-launch splash (design brief screen 1): blue gradient, cards + coins illustration, "Get Started". */
 @Composable
 fun WelcomeSlides(done: () -> Unit) {
-    val slides = listOf(
-        "All your money in one place" to "Cash, bank accounts, JazzCash/Easypaisa wallets, credit cards, loans and savings — in PKR or any currency.",
-        "Numbers you can trust" to "Exact calculations. Card bill payments are never double-counted. Transfers are never income or expenses.",
-        "Private and works offline" to "Your data is protected by your account. Add transactions offline; they sync when you're back online.",
-    )
-    val pager = rememberPagerState { slides.size }
-    val scope = rememberCoroutineScope()
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(Modifier.fillMaxSize().padding(24.dp)) {
-            Row { Spacer(Modifier.weight(1f)); TextButton(onClick = done) { Text("Skip") } }
-            HorizontalPager(pager, Modifier.weight(1f)) { i ->
-                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                    com.promoney.app.ui.components.LogoMark(if (i == 0) 112.dp else 72.dp, float = true)
+    val motion = com.promoney.app.ui.theme.LocalMotion.current
+    val float = if (motion) androidx.compose.animation.core.rememberInfiniteTransition(label = "coins")
+        .animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(2200), androidx.compose.animation.core.RepeatMode.Reverse), label = "f").value else 0.5f
+    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()
+        .background(androidx.compose.ui.graphics.Brush.linearGradient(com.promoney.app.ui.theme.SplashGradient))
+        .safeDrawingPadding()) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            androidx.compose.foundation.layout.Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CardsIllustration(float) }
+            com.promoney.app.ui.components.EnterAnimated {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Managing your finances made easy", style = MaterialTheme.typography.headlineLarge, color = androidx.compose.ui.graphics.Color.White,
+                        textAlign = TextAlign.Center, fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold)
+                    Spacer(Modifier.height(12.dp))
+                    Text("Track spending, set goals, and grow your wealth", style = MaterialTheme.typography.bodyLarge,
+                        color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.85f), textAlign = TextAlign.Center)
                     Spacer(Modifier.height(32.dp))
-                    Text(slides[i].first, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
-                    Spacer(Modifier.height(16.dp))
-                    Text(slides[i].second, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(50)).background(androidx.compose.ui.graphics.Color.White)
+                        .pressable(label = "Get started", onClick = done), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Get Started", color = androidx.compose.ui.graphics.Color(0xFF1A56DB), style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.width(8.dp))
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = androidx.compose.ui.graphics.Color(0xFF1A56DB))
+                    }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 16.dp)) {
-                repeat(slides.size) { i -> Surface(shape = MaterialTheme.shapes.extraLarge, color = if (pager.currentPage == i) LocalFinanceColors.current.brand else LocalFinanceColors.current.surface2, modifier = Modifier.size(8.dp)) {} }
+        }
+    }
+}
+
+/** Three stacked, tilted cards and three floating coins, drawn with shapes only (no images). */
+@Composable
+private fun CardsIllustration(t: Float) {
+    val white = androidx.compose.ui.graphics.Color.White
+    androidx.compose.foundation.layout.Box(Modifier.size(300.dp, 260.dp)) {
+        listOf(Triple(-14f, 0xFF6626D9, 40.dp), Triple(-6f, 0xFF2C6CF8, 70.dp), Triple(4f, 0xFF0F3AAF, 100.dp)).forEachIndexed { i, (rot, color, top) ->
+            androidx.compose.foundation.layout.Box(Modifier.align(Alignment.TopCenter).padding(top = top).size(230.dp, 140.dp)
+                .graphicsLayer { rotationZ = rot }
+                .clip(RoundedCornerShape(20.dp))
+                .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(androidx.compose.ui.graphics.Color(color), androidx.compose.ui.graphics.Color(color).copy(alpha = 0.75f))))
+                .padding(18.dp)) {
+                if (i == 2) {
+                    androidx.compose.foundation.layout.Box(Modifier.size(36.dp, 26.dp).clip(RoundedCornerShape(6.dp)).background(androidx.compose.ui.graphics.Color(0xFFFFD166)))
+                    Row(Modifier.align(Alignment.BottomStart), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        repeat(4) { androidx.compose.foundation.layout.Box(Modifier.size(28.dp, 6.dp).clip(RoundedCornerShape(3.dp)).background(white.copy(alpha = 0.7f))) }
+                    }
+                    androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(com.promoney.app.R.drawable.ic_shield_logo), null,
+                        Modifier.align(Alignment.TopEnd).size(26.dp))
+                }
             }
-            PrimaryButton(if (pager.currentPage == slides.size - 1) "Get started" else "Next", false, {
-                if (pager.currentPage == slides.size - 1) done() else scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }
-            })
+        }
+        // Coins: gold discs with an inner ring, bobbing at different phases.
+        listOf(Triple(Alignment.TopStart, 46.dp, 0f), Triple(Alignment.TopEnd, 38.dp, 0.5f), Triple(Alignment.BottomEnd, 30.dp, 0.25f)).forEach { (align, size, phase) ->
+            val dy = (((t + phase) % 1f) - 0.5f) * 14f
+            androidx.compose.foundation.layout.Box(Modifier.align(align).padding(8.dp).graphicsLayer { translationY = dy * density }
+                .size(size).clip(androidx.compose.foundation.shape.CircleShape)
+                .background(androidx.compose.ui.graphics.Brush.radialGradient(listOf(androidx.compose.ui.graphics.Color(0xFFFFE08A), androidx.compose.ui.graphics.Color(0xFFF5B301)))),
+                contentAlignment = Alignment.Center) {
+                androidx.compose.foundation.layout.Box(Modifier.size(size * 0.62f).clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(androidx.compose.ui.graphics.Color(0xFFE0A200).copy(alpha = 0.55f)))
+            }
         }
     }
 }

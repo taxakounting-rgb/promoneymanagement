@@ -4,6 +4,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.draw.clip
+import com.promoney.app.ui.components.pressable
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -54,18 +58,30 @@ fun TxnRow(t: TxnEntity, category: String?, account: String?, modifier: Modifier
         "adjustment_in", "adjustment_out" -> "Adjustment"
         else -> category ?: pretty(t.kind)
     }
-    androidx.compose.foundation.layout.Box(modifier) { ListRow(
-        title = t.description?.takeIf { it.isNotBlank() } ?: label,
-        subtitle = listOfNotNull(t.txnDate, label.takeIf { t.description != null }, account, "Pending sync".takeIf { t.pending }).joinToString(" · "),
-        onClick = onClick,
-        trailing = {
+    val fc = LocalFinanceColors.current
+    val title = t.description?.takeIf { it.isNotBlank() } ?: label
+    val tag = if (title.equals(label, ignoreCase = true)) pretty(t.kind) else label   // never repeat the title on the right
+    val visual = com.promoney.app.ui.components.categoryVisual(category, t.kind)
+    val date = runCatching { java.time.LocalDate.parse(t.txnDate).format(java.time.format.DateTimeFormatter.ofPattern("MMM dd", java.util.Locale.ENGLISH)) }.getOrDefault(t.txnDate)
+    Row(modifier.fillMaxWidth().heightIn(min = 64.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+        .pressable(onClick = onClick).padding(vertical = 8.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        com.promoney.app.ui.components.IconTile(visual.icon, com.promoney.app.ui.theme.tint(visual.pick))
+        androidx.compose.foundation.layout.Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(listOfNotNull(date, account, "Pending sync".takeIf { t.pending }).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = fc.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Column(horizontalAlignment = Alignment.End) {
             val signed = t.signedAccountAmount()
             val transfer = t.kind.startsWith("transfer")
-            Text(com.promoney.core.money.MoneyFormat.signed(signed, t.currencyCode),
-                color = if (transfer) LocalFinanceColors.current.transfer else if (signed.signum() >= 0) LocalFinanceColors.current.income else LocalFinanceColors.current.expense,
+            Text(com.promoney.core.money.MoneyFormat.signed(signed, t.currencyCode).let { if (t.currencyCode == "PKR") it.replaceFirst("PKR ", "") else it },   // PKR (the default) is implied, as in the design
+                color = if (transfer) fc.transfer else if (signed.signum() >= 0) fc.income else fc.expense,
                 style = com.promoney.app.ui.theme.AmountStyle, maxLines = 1, overflow = TextOverflow.Clip)
-        },
-    ) }
+            Text(tag, style = MaterialTheme.typography.labelSmall, color = fc.muted, maxLines = 1)
+        }
+    }
 }
 
 private enum class KindFilter(val label: String, val kinds: Set<String>?) {
@@ -75,7 +91,7 @@ private enum class KindFilter(val label: String, val kinds: Set<String>?) {
 
 /** List · month pagination · filter by kind/account/category · search · totals (transfers excluded). */
 @Composable
-fun TransactionsScreen(go: (String) -> Unit) {
+fun TransactionsScreen(go: (String) -> Unit, back: (() -> Unit)? = null) {
     val r = repos()
     var ym by rememberSaveable { mutableStateOf(YearMonth.now().toString()) }
     val month = YearMonth.parse(ym)
@@ -88,7 +104,7 @@ fun TransactionsScreen(go: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var showFilters by remember { mutableStateOf(false) }
 
-    ScreenScaffold("Transactions", onAdd = { go(R.txnNew()) }, addLabel = "Add transaction", actions = {
+    ScreenScaffold("Transactions", onBack = back, onAdd = { go(R.txnNew()) }, addLabel = "Add transaction", actions = {
         IconButton(onClick = { showFilters = !showFilters }) { Icon(Icons.Filled.FilterList, "Filters") }
     }) { pad ->
         LoadContent(if (txns == null) Load.Loading else Load.Ready(txns!!), onRetry = { r.write { r.ledger.syncNow() } }, padding = pad) { all ->

@@ -33,8 +33,6 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -174,7 +172,7 @@ fun MoneyText(amount: BigDecimal, currency: String, modifier: Modifier = Modifie
 
 @Composable
 fun SectionCard(title: String? = null, modifier: Modifier = Modifier, trailing: @Composable (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) = EnterAnimated {
-    Card(modifier.fillMaxWidth().motionSize(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+    Column(modifier.fillMaxWidth().motionSize().cardSurface()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (title != null || trailing != null) Row(verticalAlignment = Alignment.CenterVertically) {
                 if (title != null) Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).semantics { heading() })
@@ -187,14 +185,14 @@ fun SectionCard(title: String? = null, modifier: Modifier = Modifier, trailing: 
 
 @Composable
 fun ListRow(title: String, subtitle: String? = null, onClick: (() -> Unit)? = null, leading: ImageVector? = null,
-            trailing: @Composable (() -> Unit)? = null) {
+            trailing: @Composable (() -> Unit)? = null, leadingTint: com.promoney.app.ui.theme.Tint? = null) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp)
-            .let { if (onClick != null) it.clickable(role = Role.Button, onClick = onClick) else it }
+            .let { if (onClick != null) it.pressable(onClick = onClick) else it }
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (leading != null) { Icon(leading, null, tint = LocalFinanceColors.current.brand); Spacer(Modifier.width(16.dp)) }
+        if (leading != null) { IconTile(leading, leadingTint ?: com.promoney.app.ui.theme.tint { blue(it) }); Spacer(Modifier.width(14.dp)) }
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)

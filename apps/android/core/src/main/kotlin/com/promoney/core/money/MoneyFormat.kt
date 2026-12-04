@@ -29,6 +29,24 @@ object MoneyFormat {
         return if (amount.signum() >= 0) "+$s" else "−$s"
     }
 
+    /**
+     * Short display for small stat chips: 15500 → "15.5K", 6180 → "6.18K", 1250000 → "1.25M", 950 → "950".
+     * Display only (never stored or summed); always next to the exact amount elsewhere on screen.
+     */
+    fun compact(amount: BigDecimal): String {
+        val a = amount.abs()
+        val (div, suffix) = when {
+            a >= BigDecimal(1_000_000_000) -> BigDecimal(1_000_000_000) to "B"
+            a >= BigDecimal(1_000_000) -> BigDecimal(1_000_000) to "M"
+            a >= BigDecimal(1_000) -> BigDecimal(1_000) to "K"
+            else -> BigDecimal.ONE to ""
+        }
+        val v = a.divide(div, 3, RoundingMode.HALF_EVEN)
+        val scaled = v.round(java.math.MathContext(3, RoundingMode.HALF_EVEN)).stripTrailingZeros()
+        val body = if (suffix.isEmpty()) a.setScale(0, RoundingMode.HALF_EVEN).toPlainString() else scaled.toPlainString() + suffix
+        return if (amount.signum() < 0) "−$body" else body
+    }
+
     private fun western(v: BigDecimal, places: Int): String {
         val pattern = if (places > 0) "#,##0." + "0".repeat(places) else "#,##0"
         return DecimalFormat(pattern, DecimalFormatSymbols(Locale.US)).apply { roundingMode = RoundingMode.HALF_EVEN }.format(v)

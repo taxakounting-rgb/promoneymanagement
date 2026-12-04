@@ -2,13 +2,13 @@ package com.promoney.core.ui
 
 /**
  * Order and visibility of dashboard cards, stored as one string, e.g. "net_worth,month,-health,accounts".
- * A leading '-' hides a card. Unknown ids are dropped and cards added in a later app version are
+ * A leading '-' hides a card. (The balance hero, quick actions and last transactions are always shown.) Unknown ids are dropped and cards added in a later app version are
  * appended (visible), so an old saved layout never hides new features or crashes.
  */
 object DashboardLayout {
     data class Item(val id: String, val visible: Boolean)
 
-    val DEFAULT_ORDER = listOf("net_worth", "month", "health", "accounts", "cards", "budget", "recent")
+    val DEFAULT_ORDER = listOf("budget", "health", "accounts", "cards")
 
     fun parse(saved: String?, known: List<String> = DEFAULT_ORDER): List<Item> {
         val seen = LinkedHashMap<String, Boolean>()

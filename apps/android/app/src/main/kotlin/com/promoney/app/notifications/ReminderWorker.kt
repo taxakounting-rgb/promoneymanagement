@@ -95,7 +95,7 @@ class ReminderWorker @AssistedInject constructor(
             val pct = bal.multiply(java.math.BigDecimal(100)).divide(g.targetAmount, 0, java.math.RoundingMode.DOWN).toInt()
             val milestone = when { pct >= 100 -> 100; pct >= 50 -> 50; else -> continue }
             notify("savings:${g.id}:$milestone", NotificationType.SAVINGS, Notifier.Channel.SAVINGS,
-                if (milestone == 100) "Goal reached: ${g.name} 🎉" else "${g.name} is halfway there",
+                if (milestone == 100) "Goal reached: ${g.name}" else "${g.name} is halfway there",
                 "Saved ${MoneyFormat.format(bal, g.currencyCode)} of ${MoneyFormat.format(g.targetAmount, g.currencyCode)}", "promoney://savings/${g.id}")
         }
     }

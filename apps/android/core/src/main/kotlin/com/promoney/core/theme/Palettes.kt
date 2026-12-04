@@ -29,7 +29,33 @@ object Palettes {
         income = "#065F46", expense = "#BE123C", warning = "#92400E", info = "#1D4ED8", transfer = "#0E7490",
     )
 
+    /**
+     * "ProMoney Blue" (default): light #F0F4FF canvas, white cards, #1A56DB primary. Text and money
+     * colours that were below 4.5:1 on the light canvas in the design brief are one step darker
+     * (muted #8B92A5 → #5E6680, green #0A8C5A → #087A4E, red #E03131 → #C92A2A, amber #D97706 → #A14A07);
+     * the brief's exact hues stay on icons and fills (see app ui/theme Tints).
+     */
+    private val proMoney = Palette("promoney", "ProMoney Blue",
+        dark = Scheme(
+            canvas = "#0A1128", surface1 = "#111B3A", surface2 = "#1A2750", gradientEnd = "#0A0E1A",
+            border = "#24335F", borderInteractive = "#8090C0",
+            textPrimary = "#F5F7FF", textSecondary = "#D5DDF5", textMuted = "#A9B4D6",
+            brand = "#6B95FF", brandSecondary = "#A78BFA", accent = "#F472B6",
+            action = "#1A56DB", onAction = "#FFFFFF", focus = "#7AA2FF",
+            income = "#34D399", expense = "#FCA5A5", warning = "#FBBF24", info = "#93C5FD", transfer = "#22D3EE",
+        ),
+        light = Scheme(
+            canvas = "#F0F4FF", surface1 = "#FFFFFF", surface2 = "#E8EFFF", gradientEnd = "#E8EFFF",
+            border = "#E2E8F4", borderInteractive = "#7A839B",
+            textPrimary = "#0A0E1A", textSecondary = "#4B5675", textMuted = "#5E6680",
+            brand = "#1A56DB", brandSecondary = "#6626D9", accent = "#C2185B",
+            action = "#1A56DB", onAction = "#FFFFFF", focus = "#1A56DB",
+            income = "#087A4E", expense = "#C92A2A", warning = "#A14A07", info = "#1A56DB", transfer = "#0E7490",
+        ),
+    )
+
     val all: List<Palette> = listOf(
+        proMoney,
         Palette("indigo", "Indigo",
             dark("#0F0A2E", "#1A1050", "#251A66", "#0F172A", "#2E2575", "#8F89C9", "#DCDAF5", "#B4B0DE", "#6366F1", "#8B5CF6", "#06B6D4", "#4F46E5", "#22D3EE"),
             light("#F0F4FF", "#E6ECFF", "#D5DCF5", "#6366F1", "#8B5CF6", "#0891B2", "#4F46E5")),
@@ -56,7 +82,7 @@ object Palettes {
             light("#F4F4F5", "#E4E4E7", "#D4D4D8", "#4F46E5", "#7C3AED", "#0891B2", "#4338CA")),
     )
 
-    const val DEFAULT = "indigo"
+    const val DEFAULT = "promoney"
     fun byId(id: String?): Palette = all.firstOrNull { it.id == id } ?: all.first()
 }
 

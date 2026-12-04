@@ -1,6 +1,25 @@
 package com.promoney.app.ui.txn
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -60,7 +79,7 @@ val PAYMENT_METHODS = listOf("cash", "debit_card", "credit_card", "bank_transfer
  */
 @Composable
 fun TxnFormScreen(back: () -> Unit, initialKind: String = "expense", editId: String? = null, ocr: String? = null,
-                  presetAccount: String? = null, refundOf: String? = null) {
+                  presetAccount: String? = null, refundOf: String? = null, go: ((String) -> Unit)? = null) {
     val r = repos()
     val toast = LocalToaster.current
     val accounts by r.ledger.accounts.collectAsState(initial = emptyList())
@@ -124,7 +143,7 @@ fun TxnFormScreen(back: () -> Unit, initialKind: String = "expense", editId: Str
         saving = true
         r.write({ e ->
             saving = false
-            if (e == null) { toast(if (editId == null) "Saved" else "Updated"); back() } else if (e == "possible_duplicate") Unit else error = e
+            if (e == null) { toast(if (editId == null) "Transaction saved successfully" else "Transaction updated"); back() } else if (e == "possible_duplicate") Unit else error = e
         }) {
             if (editId != null) {
                 r.ledger.updateTransaction(editId, amt, d, categoryId, description.ifBlank { null }, notes.ifBlank { null }, acct.id)
@@ -143,30 +162,51 @@ fun TxnFormScreen(back: () -> Unit, initialKind: String = "expense", editId: Str
         }
     }
 
-    ScreenScaffold(if (editId != null) "Edit transaction" else if (kind == "refund") "Record refund" else if (kind == "income") "Add income" else "Add expense", onBack = back) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    var moreOpen by rememberSaveable { mutableStateOf(false) }
+    ScreenScaffold(if (editId != null) "Edit Transaction" else if (kind == "refund") "Record Refund" else "New Transaction", onBack = back, actions = {
+        if (editId == null && refundOf == null && go != null) IconButton(onClick = { go(com.promoney.app.ui.shell.R.SCAN) }) { Icon(Icons.Filled.DocumentScanner, "Scan a receipt") }
+    }) { pad ->
+        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             if (ocrJson != null) Text("Scanned receipt — check every field before saving.", color = LocalFinanceColors.current.warning)
-            if (editId == null && refundOf == null) Chips(listOf("expense", "income"), kind, { if (it == "expense") "Expense" else "Income" }) { kind = it; categoryId = null }
-            Picker("Account", accounts.filter { !it.archived }, account, { "${it.name} · ${it.currency}" }, { accountId = it.id })
-            if (account?.entity?.type == "credit_card" && kind == "expense") Text("Card purchase: counted once as an expense; paying the card bill later is a transfer.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            AmountField(amount, { amount = it; error = null }, txnCurrency, minorUnits = minor)
-            if (editId == null) SwitchRow("Different currency", foreign, "e.g. a USD purchase on a PKR card") { foreign = it; if (!it) currency = null }
-            if (foreign) {
-                val ccys = remember { mutableStateOf<List<String>>(emptyList()) }
-                LaunchedEffect(Unit) { ccys.value = runCatching { r.ledger.currencies().map { it.code } }.getOrDefault(listOf("PKR", "USD", "AED", "GBP", "EUR", "SAR")) }
-                Picker("Transaction currency", ccys.value, currency, { it }, { currency = it })
-                if (account != null && txnCurrency != account.currency) AmountField(charged, { charged = it }, account.currency, "Amount charged to account", minorUnits = r.ledger.minorUnits(account.currency))
+            if (editId == null && refundOf == null) {
+                com.promoney.app.ui.components.SegmentedControl(listOf("Expense", "Income", "Transfer"), if (kind == "income") 1 else 0) { i ->
+                    when (i) {
+                        0 -> if (kind != "expense") { kind = "expense"; categoryId = null }
+                        1 -> if (kind != "income") { kind = "income"; categoryId = null }
+                        2 -> go?.let { back(); it(com.promoney.app.ui.shell.R.transfer()) }
+                    }
+                }
             }
-            DateField(LocalDate.parse(date), { date = it.toString() })
+            BigAmountInput(amount, { amount = it; error = null }, txnCurrency)
+            com.promoney.app.ui.components.PlainCard {
+                TextInput(description, { description = it }, if (kind == "income") "Description (e.g. salary, client)" else "Description (e.g. shop or merchant)", maxLength = 500)
+                Picker("Account", accounts.filter { !it.archived }, account, { "${it.name} · ${it.currency}" }, { accountId = it.id })
+                if (account?.entity?.type == "credit_card" && kind == "expense") Text("Card purchase: counted once as an expense; paying the card bill later is a transfer.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                DateField(LocalDate.parse(date), { date = it.toString() })
+            }
             val catKind = if (kind == "income") "income" else "expense"
             val opts = categoryOptions(categories, catKind)
-            Picker("Category", opts, opts.firstOrNull { it.first.id == categoryId }, { it.second }, { categoryId = it.first.id }, noneLabel = "Uncategorised", onNone = { categoryId = null })
-            TextInput(description, { description = it }, if (kind == "income") "Source / description" else "Merchant / description", maxLength = 500)
-            if (kind == "expense") Picker("Payment method", PAYMENT_METHODS, method, ::pretty, { method = it }, noneLabel = "Not set", onNone = { method = null })
-            TextInput(notes, { notes = it }, "Notes", singleLine = false, maxLength = 2000)
+            Text("Category", style = MaterialTheme.typography.titleSmall)
+            CategoryGrid(gridCategories(categories, catKind), categoryId) { categoryId = if (categoryId == it) null else it }
+            Picker("All categories", opts, opts.firstOrNull { it.first.id == categoryId }, { it.second }, { categoryId = it.first.id }, noneLabel = "Uncategorised", onNone = { categoryId = null })
+            TextButton(onClick = { moreOpen = !moreOpen }) { Text(if (moreOpen) "Hide details" else "More details (currency, payment method, notes)") }
+            androidx.compose.animation.AnimatedVisibility(moreOpen || foreign || notes.isNotBlank()) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (editId == null) SwitchRow("Different currency", foreign, "e.g. a USD purchase on a PKR card") { foreign = it; if (!it) currency = null }
+                    if (foreign) {
+                        val ccys = remember { mutableStateOf<List<String>>(emptyList()) }
+                        LaunchedEffect(Unit) { ccys.value = runCatching { r.ledger.currencies().map { it.code } }.getOrDefault(listOf("PKR", "USD", "AED", "GBP", "EUR", "SAR")) }
+                        Picker("Transaction currency", ccys.value, currency, { it }, { currency = it })
+                        if (account != null && txnCurrency != account.currency) AmountField(charged, { charged = it }, account.currency, "Amount charged to account", minorUnits = r.ledger.minorUnits(account.currency))
+                    }
+                    if (kind == "expense") Picker("Payment method", PAYMENT_METHODS, method, ::pretty, { method = it }, noneLabel = "Not set", onNone = { method = null })
+                    TextInput(notes, { notes = it }, "Notes", singleLine = false, maxLength = 2000)
+                }
+            }
             ErrorMessage(error)
-            PrimaryButton("Save", saving, { save(false) })
+            GradientButton(if (editId != null) "Save Changes" else "Save Transaction", saving) { save(false) }
+            Spacer(Modifier.height(24.dp))
         }
     }
     duplicateOf?.let { d ->
@@ -174,5 +214,87 @@ fun TxnFormScreen(back: () -> Unit, initialKind: String = "expense", editId: Str
             text = { Text("A transaction with the same amount on this account already exists around this date ($d). Save anyway?") },
             confirmButton = { TextButton(onClick = { duplicateOf = null; save(true) }) { Text("Save anyway") } },
             dismissButton = { TextButton(onClick = { duplicateOf = null }) { Text("Cancel") } })
+    }
+}
+
+/** "PKR" label over a large (52 sp) amount entry, as in the design brief. */
+@Composable
+internal fun BigAmountInput(value: String, onChange: (String) -> Unit, currency: String) {
+    val fc = LocalFinanceColors.current
+    com.promoney.app.ui.components.PlainCard(padding = 20.dp) {
+        Text(currency, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.align(Alignment.CenterHorizontally))
+        androidx.compose.foundation.text.BasicTextField(
+            value = value,
+            onValueChange = { raw -> if (raw.all { it.isDigit() || it == '.' || it == ',' } && raw.count { it == '.' } <= 1) onChange(raw.take(18)) },
+            singleLine = true,
+            textStyle = com.promoney.app.ui.theme.AmountStyle.copy(fontSize = 52.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onSurface, textAlign = androidx.compose.ui.text.style.TextAlign.Center),
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Amount in $currency" },
+            decorationBox = { inner ->
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    if (value.isEmpty()) Text("0", style = com.promoney.app.ui.theme.AmountStyle.copy(fontSize = 52.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold), color = fc.muted)
+                    inner()
+                }
+            },
+        )
+    }
+}
+
+/**
+ * Up to 8 categories for the 4×2 grid. Picks the user's categories that match the design's set
+ * (Food, Bills, Shopping, Transport, Health, Fun, Work, Other — or the income equivalents),
+ * then fills with their other top-level categories. The full list stays in "All categories".
+ */
+fun gridCategories(all: List<CategoryEntity>, kind: String): List<CategoryEntity> {
+    val parents = all.filter { it.kind == kind && it.parentId == null }.sortedBy { it.name }
+    val wanted = if (kind == "income") listOf(listOf("salary"), listOf("business", "freelance"), listOf("gift"), listOf("invest", "profit", "return"),
+        listOf("bonus"), listOf("rent"), listOf("refund", "cashback"), listOf("other"))
+    else listOf(listOf("food", "grocer", "dining"), listOf("bill", "utilit"), listOf("shop"), listOf("transport", "fuel"), listOf("health", "medic"),
+        listOf("entertain", "fun", "leisure"), listOf("work", "business", "office"), listOf("other", "misc"))
+    val picked = LinkedHashSet<CategoryEntity>()
+    wanted.forEach { keys -> parents.firstOrNull { p -> p !in picked && keys.any { it in p.name.lowercase() } }?.let { picked += it } }
+    parents.forEach { if (picked.size < 8) picked += it }
+    return picked.take(8)
+}
+
+@Composable
+internal fun CategoryGrid(items: List<CategoryEntity>, selected: String?, onPick: (String) -> Unit) {
+    val primary = MaterialTheme.colorScheme.primary
+    val fc = LocalFinanceColors.current
+    items.chunked(4).forEach { row ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            row.forEach { c ->
+                val isSel = c.id == selected
+                val v = com.promoney.app.ui.components.categoryVisual(c.name, c.kind)
+                val border by androidx.compose.animation.animateColorAsState(if (isSel) primary else fc.border, label = "catBorder")
+                val bg by androidx.compose.animation.animateColorAsState(if (isSel) com.promoney.app.ui.theme.tint { blue(it) }.bg else MaterialTheme.colorScheme.surface, label = "catBg")
+                Column(Modifier.weight(1f).clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).background(bg)
+                    .border(if (isSel) 2.dp else 1.dp, border, androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+                    .semantics { this.selected = isSel }
+                    .then(com.promoney.app.ui.components.pressableModifier(c.name) { onPick(c.id) })
+                    .padding(vertical = 10.dp, horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    com.promoney.app.ui.components.IconTile(v.icon, com.promoney.app.ui.theme.tint(v.pick), size = 40.dp, iconSize = 20.dp)
+                    Text(c.name, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        color = if (isSel) primary else MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(top = 6.dp))
+                }
+            }
+            repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+        }
+    }
+}
+
+/** Full-width blue gradient button ("Save Transaction"). */
+@Composable
+fun GradientButton(text: String, loading: Boolean, onClick: () -> Unit) {
+    Box(Modifier.fillMaxWidth().height(56.dp)
+        .shadow(12.dp, androidx.compose.foundation.shape.RoundedCornerShape(16.dp), ambientColor = androidx.compose.ui.graphics.Color(0x551A56DB), spotColor = androidx.compose.ui.graphics.Color(0x881A56DB))
+        .clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+        .background(androidx.compose.ui.graphics.Brush.horizontalGradient(com.promoney.app.ui.theme.ActionGradient))
+        .then(com.promoney.app.ui.components.pressableModifier(text, enabled = !loading, onClick = onClick)), contentAlignment = Alignment.Center) {
+        if (loading) androidx.compose.material3.CircularProgressIndicator(color = androidx.compose.ui.graphics.Color.White, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+        else Text(text, color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.titleMedium)
     }
 }

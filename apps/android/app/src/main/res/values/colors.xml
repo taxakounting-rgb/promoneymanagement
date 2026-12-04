@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Mirrors shared/design-tokens (dark canvas / brand) for pre-Compose surfaces only. -->
-    <color name="canvas">#FF0F0A2E</color>
-    <color name="brand">#FF6366F1</color>
+    <!-- Pre-Compose surfaces only: system splash (navy, matches the in-app splash) and the window behind the app. -->
+    <color name="canvas">#FF0F2A8A</color>
+    <color name="window">#FFF0F4FF</color>
 </resources>

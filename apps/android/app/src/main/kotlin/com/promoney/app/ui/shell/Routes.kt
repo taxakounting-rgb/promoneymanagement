@@ -6,6 +6,7 @@ object R {
     const val TXNS = "transactions"
     const val PLAN = "plan"
     const val MORE = "more"
+    const val STATS = "stats"
 
     fun txn(id: String) = "txn/$id"
     fun txnNew(kind: String = "expense", ocr: String? = null, accountId: String? = null) =

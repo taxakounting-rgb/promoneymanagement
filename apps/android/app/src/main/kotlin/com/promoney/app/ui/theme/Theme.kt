@@ -59,37 +59,60 @@ fun colorScheme(s: Palettes.Scheme, dark: Boolean): ColorScheme {
     ).common()
 }
 
-val LocalFinanceColors = staticCompositionLocalOf { financeColors(Palettes.byId(Palettes.DEFAULT).dark, true) }
+val LocalFinanceColors = staticCompositionLocalOf { financeColors(Palettes.byId(Palettes.DEFAULT).light, false) }
 
 /** False when the user turned animations off or the phone has "Remove animations" on. */
 val LocalMotion = staticCompositionLocalOf { true }
 
-/** Amounts: monospace with tabular figures. */
-/** Inter (UI text) and JetBrains Mono (amounts), bundled under res/font — SIL OFL 1.1 (assets/licenses). */
-val Inter = FontFamily(
-    androidx.compose.ui.text.font.Font(com.promoney.app.R.font.inter_regular, FontWeight.Normal),
-    androidx.compose.ui.text.font.Font(com.promoney.app.R.font.inter_medium, FontWeight.Medium),
-    androidx.compose.ui.text.font.Font(com.promoney.app.R.font.inter_semibold, FontWeight.SemiBold),
-    androidx.compose.ui.text.font.Font(com.promoney.app.R.font.inter_bold, FontWeight.Bold),
+/** Plus Jakarta Sans for everything (bundled in res/font, SIL OFL 1.1 — assets/licenses). */
+val Jakarta = FontFamily(
+    androidx.compose.ui.text.font.Font(com.promoney.app.R.font.jakarta_regular, FontWeight.Normal),
+    androidx.compose.ui.text.font.Font(com.promoney.app.R.font.jakarta_medium, FontWeight.Medium),
+    androidx.compose.ui.text.font.Font(com.promoney.app.R.font.jakarta_semibold, FontWeight.SemiBold),
+    androidx.compose.ui.text.font.Font(com.promoney.app.R.font.jakarta_bold, FontWeight.Bold),
+    androidx.compose.ui.text.font.Font(com.promoney.app.R.font.jakarta_extrabold, FontWeight.ExtraBold),
+    androidx.compose.ui.text.font.Font(com.promoney.app.R.font.jakarta_extrabold, FontWeight.Black),
 )
-val MoneyFont = FontFamily(
-    androidx.compose.ui.text.font.Font(com.promoney.app.R.font.jetbrains_mono_regular, FontWeight.Normal),
-    androidx.compose.ui.text.font.Font(com.promoney.app.R.font.jetbrains_mono_medium, FontWeight.Medium),
-    androidx.compose.ui.text.font.Font(com.promoney.app.R.font.jetbrains_mono_bold, FontWeight.Bold),
-)
+/** Amounts use the same family with tabular (equal-width) digits so columns line up. */
+val MoneyFont = Jakarta
 
 private val AppTypography: Typography = Typography().let { t ->
-    fun TextStyle.inter() = copy(fontFamily = Inter)
+    fun TextStyle.j(w: FontWeight? = null) = copy(fontFamily = Jakarta, fontWeight = w ?: fontWeight)
     Typography(
-        displayLarge = t.displayLarge.inter(), displayMedium = t.displayMedium.inter(), displaySmall = t.displaySmall.inter(),
-        headlineLarge = t.headlineLarge.inter(), headlineMedium = t.headlineMedium.inter(), headlineSmall = t.headlineSmall.inter(),
-        titleLarge = t.titleLarge.inter(), titleMedium = t.titleMedium.inter(), titleSmall = t.titleSmall.inter(),
-        bodyLarge = t.bodyLarge.inter(), bodyMedium = t.bodyMedium.inter(), bodySmall = t.bodySmall.inter(),
-        labelLarge = t.labelLarge.inter(), labelMedium = t.labelMedium.inter(), labelSmall = t.labelSmall.inter(),
+        displayLarge = t.displayLarge.j(FontWeight.ExtraBold), displayMedium = t.displayMedium.j(FontWeight.ExtraBold), displaySmall = t.displaySmall.j(FontWeight.ExtraBold),
+        headlineLarge = t.headlineLarge.j(FontWeight.ExtraBold), headlineMedium = t.headlineMedium.j(FontWeight.ExtraBold), headlineSmall = t.headlineSmall.j(FontWeight.Bold),
+        titleLarge = t.titleLarge.j(FontWeight.Bold), titleMedium = t.titleMedium.j(FontWeight.Bold), titleSmall = t.titleSmall.j(FontWeight.SemiBold),
+        bodyLarge = t.bodyLarge.j(FontWeight.Medium), bodyMedium = t.bodyMedium.j(), bodySmall = t.bodySmall.j(),
+        labelLarge = t.labelLarge.j(FontWeight.SemiBold), labelMedium = t.labelMedium.j(FontWeight.SemiBold), labelSmall = t.labelSmall.j(FontWeight.SemiBold),
     )
 }
 
-val AmountStyle = TextStyle(fontFamily = MoneyFont, fontFeatureSettings = "tnum", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+/** Icon-container colours from the design brief: a strong hue on a pale background (dimmed in dark mode). */
+@Immutable data class Tint(val fg: Color, val bg: Color)
+
+object Tints {
+    private fun t(fg: String, bg: String, dark: Boolean) =
+        if (dark) Tint(hex(fg).copy(alpha = 1f).let { lerpToWhite(it, 0.35f) }, hex(fg).copy(alpha = 0.22f)) else Tint(hex(fg), hex(bg))
+    private fun lerpToWhite(c: Color, f: Float) = Color(c.red + (1 - c.red) * f, c.green + (1 - c.green) * f, c.blue + (1 - c.blue) * f, 1f)
+    fun blue(dark: Boolean) = t("#1A56DB", "#E8EFFF", dark)
+    fun violet(dark: Boolean) = t("#6626D9", "#F3EEFF", dark)
+    fun amber(dark: Boolean) = t("#D97706", "#FFF8EC", dark)
+    fun pink(dark: Boolean) = t("#C2185B", "#FFF0F5", dark)
+    fun red(dark: Boolean) = t("#E03131", "#FFF0F0", dark)
+    fun green(dark: Boolean) = t("#0A8C5A", "#EDFAF3", dark)
+}
+
+/** Shortcut: `tint { blue(it) }` picks the right variant for the current mode. */
+@Composable
+fun tint(pick: Tints.(Boolean) -> Tint): Tint = Tints.pick(LocalFinanceColors.current.isDark)
+
+/** Hero gradients from the brief (deep navy → blue; blue → violet for plans). */
+val HeroGradient = listOf(Color(0xFF0F2A8A), Color(0xFF2563EB))
+val PlanGradient = listOf(Color(0xFF1A56DB), Color(0xFF6626D9))
+val SplashGradient = listOf(Color(0xFF0F2A8A), Color(0xFF1A56DB), Color(0xFF2C6CF8))
+val ActionGradient = listOf(Color(0xFF1A56DB), Color(0xFF0F3AAF))
+
+val AmountStyle = TextStyle(fontFamily = MoneyFont, fontFeatureSettings = "tnum", fontWeight = FontWeight.Bold, fontSize = 16.sp)
 
 private val shapes = Shapes(
     extraSmall = RoundedCornerShape(6.dp), small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(14.dp),
@@ -97,13 +120,13 @@ private val shapes = Shapes(
 )
 
 /**
- * Dark-first with an accessible light variant, in the chosen palette. Dynamic
+ * Light-first ("ProMoney Blue") with a dark variant, in the chosen palette. Dynamic
  * colour stays off so money semantics never change. Colour changes animate
  * smoothly when the user switches theme (unless motion is off).
  */
 @Composable
 fun ProMoneyTheme(
-    darkTheme: Boolean = true,
+    darkTheme: Boolean = false,
     paletteId: String = Palettes.DEFAULT,
     motion: Boolean = true,
     content: @Composable () -> Unit,

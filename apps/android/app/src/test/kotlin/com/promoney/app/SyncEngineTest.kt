@@ -74,7 +74,7 @@ class SyncEngineTest {
                 requests += req to body
                 handler(req, body)
             }
-            install(Auth) { sessionManager = MemorySessionManager(); autoLoadFromStorage = false; alwaysAutoRefresh = false }
+            install(Auth) { sessionManager = MemorySessionManager(); codeVerifierCache = io.github.jan.supabase.auth.MemoryCodeVerifierCache(); autoLoadFromStorage = false; alwaysAutoRefresh = false }
             install(Postgrest)
             defaultSerializer = KotlinXSerializer(AppJson)
         }
@@ -113,7 +113,9 @@ class SyncEngineTest {
         assertTrue(sync.syncOnce())
         val posts = requests.filter { path(it.first).endsWith("/rest/v1/transactions") && it.first.method == HttpMethod.Post }
         assertEquals(1, posts.size)
-        val body = AppJson.parseToJsonElement(posts.single().second).jsonObject
+        // PostgREST upserts are sent as a one-element JSON array.
+        val sent = AppJson.parseToJsonElement(posts.single().second)
+        val body = (sent as? kotlinx.serialization.json.JsonArray)?.single()?.jsonObject ?: sent.jsonObject
         assertEquals("1250.50", body["amount"]!!.jsonPrimitive.content)      // money sent as an exact string
         assertTrue(body["amount"]!!.jsonPrimitive.isString)
         assertEquals(id, body["id"]!!.jsonPrimitive.content)                   // client UUID = idempotency key

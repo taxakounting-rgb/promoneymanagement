@@ -28,6 +28,7 @@ import javax.inject.Singleton
 @Singleton
 class Remote @Inject constructor(val client: SupabaseClient) {
     val userId: String? get() = client.auth.currentUserOrNull()?.id
+    val userEmail: String? get() = client.auth.currentUserOrNull()?.email
 
     suspend inline fun <reified T : Any> list(
         table: String,
