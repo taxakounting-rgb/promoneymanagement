@@ -72,11 +72,22 @@ data class GoalProgress(val goal: SavingsGoalDto, val saved: BigDecimal, val con
 fun SavingsScreen(back: () -> Unit, go: (String) -> Unit) {
     val r = repos()
     val data = rememberLoad { r.planning.goals().filter { it.goalType != "emergency" }.map { g -> val cs = r.planning.contributions(g.id); GoalProgress(g, r.planning.goalBalance(g, cs), cs) } }
+    val toast = LocalToaster.current
+    var showArchived by rememberSaveable { mutableStateOf(false) }
     ScreenScaffold("Savings goals", onBack = back, onAdd = { go(R.SAVINGS_NEW) }, addLabel = "New goal") { pad ->
-        LoadContent(data.state, data.refresh, pad, data.refreshing) { goals ->
+        LoadContent(data.state, data.refresh, pad, data.refreshing) { all ->
+            val (archived, goals) = all.partition { it.goal.status == "archived" }
             ListBody {
                 if (goals.isEmpty()) item { EmptyState("No goals yet", "Save for a house, car, wedding, Hajj or anything else.", "Create goal") { go(R.SAVINGS_NEW) } }
                 items(goals, key = { it.goal.id }) { p -> GoalCard(p) { go(R.savings(p.goal.id)) } }
+                if (archived.isNotEmpty()) {
+                    item(key = "archived-header") { com.promoney.app.ui.components.CollapsibleHeader("Archived goals", archived.size, showArchived) { showArchived = !showArchived } }
+                    if (showArchived) items(archived, key = { it.goal.id }) { p ->
+                        com.promoney.app.ui.components.ListRow(p.goal.name, "Archived", { go(R.savings(p.goal.id)) }, trailing = {
+                            TextButton(onClick = { r.write({ toast(if (it == null) "Restored" else "Failed: $it"); data.refresh() }) { r.planning.setGoalStatus(p.goal, "active") } }) { Text("Restore") }
+                        })
+                    }
+                }
                 item { TextButton(onClick = { go(R.EMERGENCY) }) { Text("Emergency fund →") } }
             }
         }

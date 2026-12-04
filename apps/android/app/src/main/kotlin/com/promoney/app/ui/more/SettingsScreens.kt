@@ -28,6 +28,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
@@ -95,6 +96,9 @@ fun SettingsScreen(back: () -> Unit, go: (String) -> Unit) {
     val toast = LocalToaster.current
     val toggles by r.prefs.notificationToggles.collectAsState(initial = emptyMap())
     val theme by r.prefs.themeFlow.collectAsState(initial = "dark")
+    val palette by r.prefs.paletteFlow.collectAsState(initial = com.promoney.core.theme.Palettes.DEFAULT)
+    val animations by r.prefs.animationsFlow.collectAsState(initial = true)
+    val isDark = com.promoney.app.ui.theme.LocalFinanceColors.current.isDark
     val lakh by r.prefs.lakhGrouping.collectAsState(initial = false)
     val quiet by r.prefs.quietHours.collectAsState(initial = 22 to 8)
     val settings = rememberLoad { r.account.settings() to runCatching { r.ledger.currencies().map { it.code } }.getOrDefault(listOf("PKR", "USD")) }
@@ -103,8 +107,15 @@ fun SettingsScreen(back: () -> Unit, go: (String) -> Unit) {
         LoadContent(settings.state, settings.refresh, pad, settings.refreshing) { (s, codes) ->
             Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SectionCard("Appearance") {
+                    Text("Colour theme", style = MaterialTheme.typography.labelLarge)
+                    com.promoney.app.ui.components.PalettePicker(palette, isDark) { v -> r.write { r.prefs.setPalette(v) } }
+                    Text("Mode", style = MaterialTheme.typography.labelLarge)
                     Chips(listOf("dark", "light", "system"), theme, ::pretty) { v -> r.write { r.prefs.setTheme(v); s?.let { r.account.setTheme(it, v) } } }
+                    com.promoney.app.ui.components.ThemePreview()
+                    SwitchRow("Animations", animations, "Smooth transitions and effects. Also off when your phone's “Remove animations” is on.") { v -> r.write { r.prefs.setAnimations(v) } }
                     SwitchRow("Lakh / crore grouping", lakh, "12,50,000 instead of 1,250,000") { v -> r.write { r.prefs.setLakh(v) } }
+                    TextButton(onClick = { go(com.promoney.app.ui.shell.R.DASHBOARD_LAYOUT) }) { Text("Customize dashboard →") }
+                    TextButton(onClick = { go(com.promoney.app.ui.shell.R.TAGS) }) { Text("Manage tags →") }
                 }
                 SectionCard("Currency") {
                     Picker("Show totals in", codes, s?.reportingCurrency, { it }, { c -> r.write({ toast(if (it == null) "Saved" else "Failed: $it"); settings.refresh() }) { s?.let { st -> r.account.setReportingCurrency(st, c) } } })
@@ -260,6 +271,7 @@ fun AboutScreen(back: () -> Unit) {
     val context = LocalContext.current
     ScreenScaffold("About", onBack = back) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            com.promoney.app.ui.components.LogoMark(72.dp, float = true, modifier = Modifier.align(Alignment.CenterHorizontally))
             SectionCard("ProMoney Management") {
                 KeyValue("Version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
                 KeyValue("Server", Uri.parse(BuildConfig.SUPABASE_URL).host ?: "—")
@@ -267,7 +279,7 @@ fun AboutScreen(back: () -> Unit) {
                 Text("Amounts are exact (no floating point). Insights marked Estimate are projections, not account balances.", style = MaterialTheme.typography.bodySmall)
             }
             SectionCard("Open-source libraries") {
-                Text("Jetpack Compose, Material 3, Room, WorkManager, Hilt, supabase-kt, Ktor, kotlinx.serialization, Google ML Kit Text Recognition (Apache 2.0).", style = MaterialTheme.typography.bodySmall)
+                Text("Jetpack Compose, Material 3, Room, WorkManager, Hilt, supabase-kt, Ktor, kotlinx.serialization, Google ML Kit Text Recognition (Apache 2.0). Fonts: Inter and JetBrains Mono (SIL Open Font License 1.1).", style = MaterialTheme.typography.bodySmall)
             }
             TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }) { Text("App permissions") }
         }

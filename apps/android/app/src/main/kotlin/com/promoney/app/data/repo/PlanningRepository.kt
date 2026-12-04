@@ -54,6 +54,7 @@ class PlanningRepository @Inject constructor(private val remote: Remote, private
 
     suspend fun removeCategoryLimit(bc: BudgetCategoryDto) = remote.softDelete("budget_categories", bc.id, bc.version)
     suspend fun archiveBudget(b: BudgetDto) = remote.update("budgets", b.id, b.version, row("status" to "archived"))
+    suspend fun unarchiveBudget(b: BudgetDto) = remote.update("budgets", b.id, b.version, row("status" to "active"))
     suspend fun deleteBudget(b: BudgetDto) = remote.softDelete("budgets", b.id, b.version)
 
     data class BudgetLine(val categoryId: String?, val name: String, val status: Budgets.Status)
@@ -180,6 +181,7 @@ class PlanningRepository @Inject constructor(private val remote: Remote, private
             "monthly_target" to monthly, "status" to status))
 
     /** Savings balance = opening + Σ contributions − Σ withdrawals (calc-spec). The DB rejects over-withdrawal. */
+    suspend fun setGoalStatus(g: SavingsGoalDto, status: String) = remote.update("savings_goals", g.id, g.version, row("status" to status))
     suspend fun contribute(goalId: String, kind: String, amount: BigDecimal, date: LocalDate, notes: String?) =
         remote.insert("savings_contributions", row("id" to Remote.newId(), "goal_id" to goalId, "kind" to kind, "amount" to amount,
             "contribution_date" to date.toString(), "notes" to notes))

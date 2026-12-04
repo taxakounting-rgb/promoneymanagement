@@ -26,7 +26,10 @@ import kotlin.time.Duration.Companion.hours
 
 /** Profile, settings, reports RPCs, security, family sharing, document vault, notifications, privacy. */
 @Singleton
-class AccountRepository @Inject constructor(private val remote: Remote) {
+class AccountRepository @Inject constructor(
+    private val remote: Remote,
+    @dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context,
+) {
     // ------------------------------------------------------------------ profile & settings
     suspend fun profile(): ProfileDto? = remote.userId?.let { remote.one<ProfileDto>("profiles", it) }
     suspend fun settings(): SettingsDto? = remote.list<SettingsDto>("user_settings").firstOrNull()
@@ -50,8 +53,15 @@ class AccountRepository @Inject constructor(private val remote: Remote) {
 
     /** Registers this installation (id is stable per install) so it appears in Security › Devices. */
     suspend fun registerDevice(installId: String, name: String, model: String, osVersion: String, appVersion: String) {
-        remote.client.from("user_devices").upsert(row("id" to installId, "platform" to "android", "device_name" to name, "model" to model,
-            "os_version" to osVersion, "app_version" to appVersion, "last_seen_at" to java.time.Instant.now().toString())) { onConflict = "id"; ignoreDuplicates = true }
+        val now = java.time.Instant.now().toString()
+        val existing = remote.one<DeviceDto>("user_devices", installId)
+        if (existing == null) {
+            remote.client.from("user_devices").upsert(row("id" to installId, "platform" to "android", "device_name" to name, "model" to model,
+                "os_version" to osVersion, "app_version" to appVersion, "last_seen_at" to now)) { onConflict = "id"; ignoreDuplicates = true }
+        } else if (existing.revokedAt == null) {
+            // Keep "last seen" and the app version current (the insert above never updates an existing row).
+            remote.update("user_devices", installId, existing.version, row("os_version" to osVersion, "app_version" to appVersion, "last_seen_at" to now))
+        }
     }
 
     // ------------------------------------------------------------------ family sharing
@@ -94,6 +104,63 @@ class AccountRepository @Inject constructor(private val remote: Remote) {
 
     suspend fun documentUrl(d: DocumentDto): String = remote.client.storage.from(d.storageBucket).createSignedUrl(d.storagePath, 1.hours)
     suspend fun deleteDocument(d: DocumentDto) = remote.softDelete("documents", d.id, d.version)
+
+    private val pendingDir get() = java.io.File(context.filesDir, "pending_receipts").apply { mkdirs() }
+
+    /**
+     * Keep a scanned receipt for [transactionId]. The transaction may still be in the offline outbox
+     * (the attachment row needs it on the server), so the photo is first copied into app storage and
+     * uploaded by [flushPendingReceipts] once the transaction has synced. Nothing is lost offline.
+     */
+    fun queueReceipt(transactionId: String, photo: java.io.File, ocrJson: String?) {
+        photo.copyTo(java.io.File(pendingDir, "$transactionId.jpg"), overwrite = true)
+        if (ocrJson != null) java.io.File(pendingDir, "$transactionId.json").writeText(ocrJson)
+    }
+
+    /** Upload queued receipts whose transaction has reached the server. Safe to call repeatedly. */
+    suspend fun flushPendingReceipts(isSynced: suspend (String) -> Boolean) {
+        pendingDir.listFiles { f -> f.extension == "jpg" }?.forEach { jpg ->
+            val txnId = jpg.nameWithoutExtension
+            if (!isSynced(txnId)) return@forEach
+            val json = java.io.File(pendingDir, "$txnId.json")
+            runCatching { attachReceipt(txnId, jpg.readBytes(), json.takeIf { it.exists() }?.readText()) }
+                .onSuccess { jpg.delete(); json.delete() }
+        }
+    }
+    fun pendingReceipt(transactionId: String): java.io.File? = java.io.File(pendingDir, "$transactionId.jpg").takeIf { it.exists() }
+
+    suspend fun attachments(transactionId: String) =
+        remote.list<com.promoney.app.data.remote.AttachmentDto>("transaction_attachments", orderBy = "created_at") { eq("transaction_id", transactionId) }
+    suspend fun attachmentBytes(a: com.promoney.app.data.remote.AttachmentDto): ByteArray =
+        remote.client.storage.from(a.storageBucket).downloadAuthenticated(a.storagePath)
+    suspend fun removeAttachment(a: com.promoney.app.data.remote.AttachmentDto) = remote.softDelete("transaction_attachments", a.id, a.version)
+
+    /** Version policy for this platform (public, readable before sign-in). */
+    suspend fun appConfig(): com.promoney.app.data.remote.AppConfigDto? =
+        remote.list<com.promoney.app.data.remote.AppConfigDto>("app_config", live = false) { eq("platform", "android") }.firstOrNull()
+
+    // ------------------------------------------------------------------ tags
+    suspend fun tags() = remote.list<com.promoney.app.data.remote.TagDto>("tags", orderBy = "name")
+    suspend fun transactionTags(transactionId: String) =
+        remote.list<com.promoney.app.data.remote.TransactionTagDto>("transaction_tags") { eq("transaction_id", transactionId) }
+    suspend fun taggedTransactionIds(tagId: String) =
+        remote.list<com.promoney.app.data.remote.TransactionTagDto>("transaction_tags") { eq("tag_id", tagId) }.map { it.transactionId }.toSet()
+    /** Returns the id of the tag called [name] (case-insensitive), creating it if needed. */
+    suspend fun ensureTag(name: String): String {
+        val clean = name.trim().take(40)
+        if (clean.isEmpty()) throw IllegalArgumentException("invalid_name")
+        tags().firstOrNull { it.name.equals(clean, ignoreCase = true) }?.let { return it.id }
+        val id = Remote.newId(); remote.insert("tags", row("id" to id, "name" to clean)); return id
+    }
+    suspend fun addTag(transactionId: String, tagId: String) {
+        if (transactionTags(transactionId).any { it.tagId == tagId }) return
+        remote.insert("transaction_tags", row("id" to Remote.newId(), "transaction_id" to transactionId, "tag_id" to tagId))
+    }
+    suspend fun removeTag(tt: com.promoney.app.data.remote.TransactionTagDto) = remote.softDelete("transaction_tags", tt.id, tt.version)
+    suspend fun deleteTag(t: com.promoney.app.data.remote.TagDto) {
+        remote.list<com.promoney.app.data.remote.TransactionTagDto>("transaction_tags") { eq("tag_id", t.id) }.forEach { removeTag(it) }
+        remote.softDelete("tags", t.id, t.version)
+    }
 
     /** Receipt photo for a transaction (private `receipts` bucket) + attachment row with the confirmed OCR result. */
     suspend fun attachReceipt(transactionId: String, bytes: ByteArray, ocrJson: String?) {

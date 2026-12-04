@@ -372,6 +372,7 @@ import kotlinx.serialization.Serializable
     @SerialName("recurring_rule_id") val recurringRuleId: String,
     @SerialName("trial_ends_on") val trialEndsOn: String? = null,
     val status: String = "active",
+    @SerialName("cancelled_at") val cancelledAt: String? = null,
     val website: String? = null,
     @SerialName("deleted_at") val deletedAt: String? = null,
     val version: Int = 1,
@@ -472,4 +473,39 @@ import kotlinx.serialization.Serializable
     val format: String,
     val status: String,
     @SerialName("created_at") val createdAt: String? = null,
+)
+
+@Serializable data class AttachmentDto(
+    val id: String,
+    @SerialName("transaction_id") val transactionId: String? = null,
+    val kind: String = "receipt",
+    @SerialName("storage_bucket") val storageBucket: String = "receipts",
+    @SerialName("storage_path") val storagePath: String,
+    @SerialName("mime_type") val mimeType: String = "image/jpeg",
+    @SerialName("size_bytes") val sizeBytes: Long = 0,
+    @SerialName("created_at") val createdAt: String? = null,
+    @SerialName("deleted_at") val deletedAt: String? = null,
+    val version: Int = 1,
+)
+
+@Serializable data class TagDto(
+    val id: String, val name: String, val color: String? = null,
+    @SerialName("deleted_at") val deletedAt: String? = null,
+    val version: Int = 1,
+)
+
+@Serializable data class TransactionTagDto(
+    val id: String,
+    @SerialName("transaction_id") val transactionId: String,
+    @SerialName("tag_id") val tagId: String,
+    @SerialName("deleted_at") val deletedAt: String? = null,
+    val version: Int = 1,
+)
+
+@Serializable data class AppConfigDto(
+    val platform: String,
+    @SerialName("min_supported_version") val minSupportedVersion: String,
+    @SerialName("latest_version") val latestVersion: String,
+    @SerialName("update_message") val updateMessage: String? = null,
+    @SerialName("store_url") val storeUrl: String? = null,
 )

@@ -2,6 +2,22 @@
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased] — Android app (full feature set)
+### Added — Android app 0.2.0 (versionCode 2)
+- **Colour themes:** 8 palettes (Indigo, Emerald, Ocean, Rose, Violet, Amber, Teal, Midnight), each in dark and light, with a live preview in Settings › Appearance. `core` `PalettesTest` checks every text/money colour against WCAG AA on every surface.
+- **Animations:** screen transitions, cards fade/slide in, amounts count up, progress bars fill, list items animate. One switch turns them off; they are also off when the phone's "Remove animations" is on.
+- **New logo:** a "P" with a coin on an indigo→violet gradient. Adaptive launcher icon (with a themed/monochrome layer), splash icon, an animated in-app logo (welcome, sign-in, About), and regenerated web icons plus `shared/design-assets/logo.svg`.
+- **Unarchive / restore:** archived budgets (list section and detail button), archived savings goals, archived bills (bills can now be archived) and cancelled subscriptions (Reactivate also resumes renewals).
+- **Customizable dashboard:** show, hide and reorder cards (`core` `DashboardLayout`, saved per device).
+- **Tags:** add `#tags` to any transaction, manage them under Settings › Manage tags, and see the total spent per tag.
+- **Receipt viewer:** the receipt photo is shown on the transaction (tap for full size) and can be removed.
+- **Update check:** reads `app_config` — a banner when a newer version exists, a blocking screen below `min_supported_version`.
+- Bundled fonts: Inter (text) and JetBrains Mono (amounts), SIL OFL 1.1.
+### Fixed — Android app 0.2.0
+- Sign-in/sign-up screens were always dark (hard-coded colours), even in light mode.
+- A receipt scanned while offline was silently dropped. It is now kept on the device and uploaded once the transaction syncs.
+- Paused or archived bills, and paused or cancelled subscriptions, still appeared in the calendar and still sent due reminders.
+- Security › Devices never updated "last seen" or the app version after the first sign-in.
+- Light theme: income green on the violet and midnight palettes was below 4.5:1 contrast.
 ### Added
 - Android:
   - all modules of the brief, as native Compose screens: dashboard, transactions, transfers and card payments, accounts and reconciliation, budgets, credit cards and statements, EMI plans, debts and payoff planner, savings goals, emergency fund, bills, subscriptions, recurring, calendar, reports with PDF/XLSX/CSV export, receipt OCR (ML Kit, review before save), smart insights with health-score breakdown, family sharing, document vault, notifications, settings, security (PIN + biometrics, devices, sessions), profile, data & privacy, sync status, categories, welcome slides;

@@ -63,4 +63,6 @@ object R {
     const val ABOUT = "about"
     const val SYNC = "sync"
     const val CATEGORIES = "categories"
+    const val DASHBOARD_LAYOUT = "dashboard-layout"
+    const val TAGS = "tags"
 }

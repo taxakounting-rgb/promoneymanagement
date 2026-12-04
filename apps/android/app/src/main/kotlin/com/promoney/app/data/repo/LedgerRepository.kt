@@ -252,6 +252,9 @@ class LedgerRepository @Inject constructor(
 
     suspend fun syncNow() = sync.syncOnce()
 
+    /** True when the transaction exists on the server (no open outbox entry and confirmed locally). */
+    suspend fun isSynced(id: String): Boolean = db.outbox().openFor(id) == 0 && dao.transaction(id)?.pending == false
+
     companion object {
         val DEFAULT_MINOR = mapOf("PKR" to 2, "USD" to 2, "AED" to 2, "GBP" to 2, "EUR" to 2, "SAR" to 2, "CAD" to 2, "AUD" to 2, "INR" to 2,
             "JPY" to 0, "KWD" to 3, "BHD" to 3, "OMR" to 3)

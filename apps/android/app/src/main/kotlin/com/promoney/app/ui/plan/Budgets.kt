@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import com.promoney.app.data.Load
 import com.promoney.app.ui.components.AmountField
 import com.promoney.app.ui.components.Chips
+import com.promoney.app.ui.components.CollapsibleHeader
 import com.promoney.app.ui.components.DateField
 import com.promoney.app.ui.components.EmptyState
 import com.promoney.app.ui.components.ErrorMessage
@@ -55,9 +56,11 @@ import java.time.LocalDate
 @Composable
 fun BudgetsScreen(back: () -> Unit, go: (String) -> Unit) {
     val r = repos()
-    val data = rememberLoad { r.planning.budgets().filter { it.status == "active" }.map { r.planning.budgetView(it) } }
+    val toast = LocalToaster.current
+    val data = rememberLoad { r.planning.budgets().map { r.planning.budgetView(it) }.partition { it.budget.status == "active" } }
+    var showArchived by rememberSaveable { mutableStateOf(false) }
     ScreenScaffold("Budgets", onBack = back, onAdd = { go(R.BUDGET_NEW) }, addLabel = "New budget") { pad ->
-        LoadContent(data.state, data.refresh, pad, data.refreshing) { views ->
+        LoadContent(data.state, data.refresh, pad, data.refreshing) { (views, archived) ->
             ListBody {
                 if (views.isEmpty()) item { EmptyState("No budgets yet", "Set a monthly limit, or limits per category. You'll be alerted at 50%, 80% and 100%.", "Create budget") { go(R.BUDGET_NEW) } }
                 items(views, key = { it.budget.id }) { v ->
@@ -66,6 +69,17 @@ fun BudgetsScreen(back: () -> Unit, go: (String) -> Unit) {
                         v.total?.let { BudgetBar("Total", it, v.budget.currencyCode) }
                         v.lines.forEach { BudgetBar(it.name, it.status, v.budget.currencyCode) }
                         if (v.total == null && v.lines.isEmpty()) Text("No limits set yet.")
+                    }
+                }
+                if (archived.isNotEmpty()) {
+                    item(key = "archived-header") { CollapsibleHeader("Archived budgets", archived.size, showArchived) { showArchived = !showArchived } }
+                    if (showArchived) items(archived, key = { it.budget.id }) { v ->
+                        SectionCard("${v.budget.name} · ${pretty(v.budget.period)}", trailing = {
+                            TextButton(onClick = { r.write({ toast(if (it == null) "Unarchived — budget is active again" else "Failed: $it"); data.refresh() }) { r.planning.unarchiveBudget(v.budget) } }) { Text("Unarchive") }
+                        }) {
+                            Text("Archived · not tracked or alerted", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            TextButton(onClick = { go(R.budget(v.budget.id)) }) { Text("Open") }
+                        }
                     }
                 }
             }
@@ -86,6 +100,7 @@ fun BudgetDetailScreen(id: String, back: () -> Unit) {
             ListBody {
                 item {
                     SectionCard(v.budget.name) {
+                        if (v.budget.status == "archived") Text("Archived", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelLarge)
                         KeyValue("Period", "${pretty(v.budget.period)} · ${v.period.first} – ${v.period.second}")
                         KeyValue("Currency", v.budget.currencyCode)
                         KeyValue("Rollover", if (v.budget.rolloverEnabled) "On — unspent amount carries to next period" else "Off")
@@ -106,7 +121,10 @@ fun BudgetDetailScreen(id: String, back: () -> Unit) {
                 }
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { r.write({ toast("Archived"); back() }) { r.planning.archiveBudget(v.budget) } }, modifier = Modifier.weight(1f)) { Text("Archive") }
+                        if (v.budget.status == "archived")
+                            OutlinedButton(onClick = { r.write({ toast(if (it == null) "Unarchived" else "Failed: $it"); data.refresh() }) { r.planning.unarchiveBudget(v.budget) } }, modifier = Modifier.weight(1f)) { Text("Unarchive") }
+                        else
+                            OutlinedButton(onClick = { r.write({ toast(if (it == null) "Archived — find it under Archived budgets" else "Failed: $it"); back() }) { r.planning.archiveBudget(v.budget) } }, modifier = Modifier.weight(1f)) { Text("Archive") }
                         OutlinedButton(onClick = { confirmDelete = true }, modifier = Modifier.weight(1f)) { Text("Delete", color = MaterialTheme.colorScheme.error) }
                     }
                 }

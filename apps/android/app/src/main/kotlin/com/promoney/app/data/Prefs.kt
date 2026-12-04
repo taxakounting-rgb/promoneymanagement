@@ -35,6 +35,10 @@ class Prefs @Inject constructor(@ApplicationContext private val context: Context
 
     private fun k(t: NotificationType) = booleanPreferencesKey("notify_${t.key}")
     private val theme = stringPreferencesKey("theme")
+    private val palette = stringPreferencesKey("palette")
+    private val animations = booleanPreferencesKey("animations")
+    private val dashboardLayout = stringPreferencesKey("dashboard_layout")
+    private val updateDismissed = stringPreferencesKey("update_dismissed_version")
     private val quietStart = intPreferencesKey("quiet_start")
     private val quietEnd = intPreferencesKey("quiet_end")
     private val lakh = booleanPreferencesKey("lakh_grouping")
@@ -52,6 +56,21 @@ class Prefs @Inject constructor(@ApplicationContext private val context: Context
     /** dark (default) · light · system */
     val themeFlow: Flow<String> = context.store.data.map { it[theme] ?: "dark" }
     suspend fun setTheme(v: String) = context.store.edit { it[theme] = v }
+
+    /** Colour palette id (core Palettes): indigo, emerald, ocean, rose, violet, amber, teal, midnight. */
+    val paletteFlow: Flow<String> = context.store.data.map { it[palette] ?: com.promoney.core.theme.Palettes.DEFAULT }
+    suspend fun setPalette(v: String) = context.store.edit { it[palette] = v }
+
+    val animationsFlow: Flow<Boolean> = context.store.data.map { it[animations] ?: true }
+    suspend fun setAnimations(v: Boolean) = context.store.edit { it[animations] = v }
+
+    /** Dashboard card order/visibility (see core DashboardLayout); per device. */
+    val dashboardLayoutFlow: Flow<String?> = context.store.data.map { it[dashboardLayout] }
+    suspend fun setDashboardLayout(v: String) = context.store.edit { it[dashboardLayout] = v }
+
+    /** Latest version whose optional-update banner the user dismissed. */
+    val updateDismissedFlow: Flow<String?> = context.store.data.map { it[updateDismissed] }
+    suspend fun dismissUpdate(version: String) = context.store.edit { it[updateDismissed] = version }
 
     /** Quiet hours as hours of day (default 22 → 8). */
     val quietHours: Flow<Pair<Int, Int>> = context.store.data.map { (it[quietStart] ?: 22) to (it[quietEnd] ?: 8) }
@@ -80,7 +99,9 @@ class Prefs @Inject constructor(@ApplicationContext private val context: Context
 
     /** Clears everything except the install id and the welcome flag. */
     suspend fun clear() = context.store.edit { p ->
-        val id = p[installId]; val seen = p[welcomeSeen]
+        // Device-level look & feel survives sign-out; everything account-related is wiped.
+        val id = p[installId]; val seen = p[welcomeSeen]; val pal = p[palette]; val anim = p[animations]; val layout = p[dashboardLayout]
         p.clear(); id?.let { p[installId] = it }; seen?.let { p[welcomeSeen] = it }
+        pal?.let { p[palette] = it }; anim?.let { p[animations] = it }; layout?.let { p[dashboardLayout] = it }
     }
 }

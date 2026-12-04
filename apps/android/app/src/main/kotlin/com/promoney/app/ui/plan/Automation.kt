@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
@@ -79,10 +80,21 @@ val FREQUENCIES = listOf("daily", "weekly", "biweekly", "monthly", "quarterly", 
 @Composable
 fun BillsScreen(back: () -> Unit, go: (String) -> Unit) {
     val r = repos()
+    val toast = LocalToaster.current
+    var showArchived by rememberSaveable { mutableStateOf(false) }
     val data = rememberLoad { r.automation.bills().map { b -> b to r.automation.rule(b.recurringRuleId)?.let { r.automation.nextDue(it) } } }
     ScreenScaffold("Bills", onBack = back, onAdd = { go(R.BILL_NEW) }, addLabel = "New bill") { pad ->
-        LoadContent(data.state, data.refresh, pad, data.refreshing) { bills ->
+        LoadContent(data.state, data.refresh, pad, data.refreshing) { all ->
+            val (archived, bills) = all.partition { it.first.status == "archived" }
             ListBody {
+                if (archived.isNotEmpty()) {
+                    item(key = "archived-header") { com.promoney.app.ui.components.CollapsibleHeader("Archived bills", archived.size, showArchived) { showArchived = !showArchived } }
+                    if (showArchived) items(archived, key = { it.first.id }) { (b, _) ->
+                        ListRow(b.name, "Archived · no reminders", { go(R.bill(b.id)) }, trailing = {
+                            TextButton(onClick = { r.write({ toast(if (it == null) "Restored" else "Failed: $it"); data.refresh() }) { r.automation.setBillStatus(b, "active") } }) { Text("Restore") }
+                        })
+                    }
+                }
                 if (bills.isEmpty()) item { EmptyState("No bills yet", "Track electricity, gas, rent, school fees, internet and more. You can be reminded 7 days and 1 day before.", "Add bill") { go(R.BILL_NEW) } }
                 items(bills.sortedBy { it.second ?: LocalDate.MAX }, key = { it.first.id }) { (b, next) ->
                     val overdue = next != null && next.isBefore(LocalDate.now())
@@ -125,6 +137,12 @@ fun BillDetailScreen(id: String, back: () -> Unit) {
                         OutlinedButton(onClick = { r.write({ toast("Updated"); data.refresh() }) { r.automation.setBillStatus(b, if (b.status == "active") "paused" else "active") } },
                             modifier = Modifier.weight(1f)) { Text(if (b.status == "active") "Pause" else "Resume") }
                     }
+                }
+                item {
+                    if (b.status == "archived")
+                        OutlinedButton(onClick = { r.write({ toast(if (it == null) "Restored" else "Failed: $it"); data.refresh() }) { r.automation.setBillStatus(b, "active") } }, modifier = Modifier.fillMaxWidth()) { Text("Restore bill") }
+                    else
+                        TextButton(onClick = { r.write({ toast(if (it == null) "Archived — find it under Archived bills" else "Failed: $it"); back() }) { r.automation.setBillStatus(b, "archived") } }, modifier = Modifier.fillMaxWidth()) { Text("Archive bill") }
                 }
                 item { Text("Payment history", style = MaterialTheme.typography.titleMedium) }
                 if (history.isEmpty()) item { Text("No payments recorded in the last year.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -200,6 +218,8 @@ fun BillFormScreen(back: () -> Unit) {
 @Composable
 fun SubscriptionsScreen(back: () -> Unit, go: (String) -> Unit) {
     val r = repos()
+    val toast = LocalToaster.current
+    var showCancelled by rememberSaveable { mutableStateOf(false) }
     val data = rememberLoad { r.automation.subscriptions().map { s -> s to r.automation.rule(s.recurringRuleId) } }
     ScreenScaffold("Subscriptions", onBack = back, onAdd = { go(R.SUB_NEW) }, addLabel = "New subscription") { pad ->
         LoadContent(data.state, data.refresh, pad, data.refreshing) { subs ->
@@ -214,9 +234,18 @@ fun SubscriptionsScreen(back: () -> Unit, go: (String) -> Unit) {
                     }
                 }
                 if (subs.isEmpty()) item { EmptyState("No subscriptions", "Track streaming, software and memberships, with renewal reminders and price changes.", "Add subscription") { go(R.SUB_NEW) } }
-                items(subs, key = { it.first.id }) { (s, rule) ->
+                items(live, key = { it.first.id }) { (s, rule) ->
                     ListRow(s.name, listOfNotNull(pretty(s.status), rule?.let { pretty(it.frequency) }, rule?.let { r.automation.nextDue(it) }?.let { "renews $it" }).joinToString(" · "),
                         { go(R.sub(s.id)) }, trailing = { MoneyText(s.amount, s.currencyCode) })
+                }
+                val cancelled = subs.filter { it.first.status == "cancelled" }
+                if (cancelled.isNotEmpty()) {
+                    item(key = "cancelled-header") { com.promoney.app.ui.components.CollapsibleHeader("Cancelled", cancelled.size, showCancelled) { showCancelled = !showCancelled } }
+                    if (showCancelled) items(cancelled, key = { it.first.id }) { (s, rule) ->
+                        ListRow(s.name, "Cancelled" + (s.cancelledAt?.let { " · ${it.take(10)}" } ?: ""), { go(R.sub(s.id)) }, trailing = {
+                            TextButton(onClick = { r.write({ toast(if (it == null) "Reactivated" else "Failed: $it"); data.refresh() }) { r.automation.reactivateSubscription(s, rule) } }) { Text("Reactivate") }
+                        })
+                    }
                 }
             }
         }
@@ -248,6 +277,9 @@ fun SubscriptionDetailScreen(id: String, back: () -> Unit) {
                         OutlinedButton(onClick = { r.write({ toast("Cancelled"); data.refresh() }) { r.automation.cancelSubscription(s); rule?.let { r.automation.cancel(it) } } },
                             modifier = Modifier.weight(1f)) { Text("Cancel") }
                     }
+                }
+                if (s.status == "cancelled") item {
+                    PrimaryButton("Reactivate subscription", false, { r.write({ toast(if (it == null) "Reactivated" else "Failed: $it"); data.refresh() }) { r.automation.reactivateSubscription(s, rule) } })
                 }
                 item { Text("Price history", style = MaterialTheme.typography.titleMedium) }
                 if (history.isEmpty()) item { Text("No price changes recorded.", color = MaterialTheme.colorScheme.onSurfaceVariant) }

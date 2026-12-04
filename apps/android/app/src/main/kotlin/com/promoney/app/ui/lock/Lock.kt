@@ -113,6 +113,8 @@ fun WelcomeSlides(done: () -> Unit) {
             Row { Spacer(Modifier.weight(1f)); TextButton(onClick = done) { Text("Skip") } }
             HorizontalPager(pager, Modifier.weight(1f)) { i ->
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                    com.promoney.app.ui.components.LogoMark(if (i == 0) 112.dp else 72.dp, float = true)
+                    Spacer(Modifier.height(32.dp))
                     Text(slides[i].first, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(16.dp))
                     Text(slides[i].second, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -124,6 +126,26 @@ fun WelcomeSlides(done: () -> Unit) {
             PrimaryButton(if (pager.currentPage == slides.size - 1) "Get started" else "Next", false, {
                 if (pager.currentPage == slides.size - 1) done() else scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }
             })
+        }
+    }
+}
+
+/** Shown instead of the app when this version is no longer supported (app_config.min_supported_version). */
+@Composable
+fun UpdateRequiredScreen(cfg: com.promoney.app.data.remote.AppConfigDto) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            com.promoney.app.ui.components.LogoMark(96.dp, float = true)
+            Spacer(Modifier.height(24.dp))
+            Text("Update required", style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(12.dp))
+            Text(cfg.updateMessage ?: "This version of ProMoney is no longer supported. Please install version ${cfg.latestVersion} to continue. Your data is safe on the server.",
+                style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(24.dp))
+            cfg.storeUrl?.let { url -> PrimaryButton("Get the update", false, {
+                runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
+            }) }
         }
     }
 }

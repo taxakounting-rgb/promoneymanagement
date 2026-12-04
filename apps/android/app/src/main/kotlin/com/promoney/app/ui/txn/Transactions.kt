@@ -47,14 +47,14 @@ import java.math.BigDecimal
 import java.time.YearMonth
 
 @Composable
-fun TxnRow(t: TxnEntity, category: String?, account: String?, onClick: () -> Unit) {
+fun TxnRow(t: TxnEntity, category: String?, account: String?, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val label = when (t.kind) {
         "transfer_in", "transfer_out" -> "Transfer"
         "refund" -> "Refund"
         "adjustment_in", "adjustment_out" -> "Adjustment"
         else -> category ?: pretty(t.kind)
     }
-    ListRow(
+    androidx.compose.foundation.layout.Box(modifier) { ListRow(
         title = t.description?.takeIf { it.isNotBlank() } ?: label,
         subtitle = listOfNotNull(t.txnDate, label.takeIf { t.description != null }, account, "Pending sync".takeIf { t.pending }).joinToString(" · "),
         onClick = onClick,
@@ -65,7 +65,7 @@ fun TxnRow(t: TxnEntity, category: String?, account: String?, onClick: () -> Uni
                 color = if (transfer) LocalFinanceColors.current.transfer else if (signed.signum() >= 0) LocalFinanceColors.current.income else LocalFinanceColors.current.expense,
                 style = com.promoney.app.ui.theme.AmountStyle, maxLines = 1, overflow = TextOverflow.Clip)
         },
-    )
+    ) }
 }
 
 private enum class KindFilter(val label: String, val kinds: Set<String>?) {
@@ -117,7 +117,8 @@ fun TransactionsScreen(go: (String) -> Unit) {
                 item { Totals(shown) }
                 if (shown.isEmpty()) item { EmptyState("No transactions", "Nothing matches this month and filter.", "Add transaction") { go(R.txnNew()) } }
                 items(shown, key = { it.id }) { t ->
-                    TxnRow(t, categories.firstOrNull { it.id == t.categoryId }?.name, accounts.firstOrNull { it.id == t.accountId }?.name) { go(R.txn(t.id)) }
+                    TxnRow(t, categories.firstOrNull { it.id == t.categoryId }?.name, accounts.firstOrNull { it.id == t.accountId }?.name,
+                        modifier = if (com.promoney.app.ui.theme.LocalMotion.current) Modifier.animateItem() else Modifier) { go(R.txn(t.id)) }
                 }
             }
         }
@@ -168,6 +169,8 @@ fun TxnDetailScreen(id: String, back: () -> Unit, go: (String) -> Unit) {
                     if (txn.transferId != null) Text("Transfers are not income or expenses; edit by deleting and re-entering.", style = MaterialTheme.typography.bodySmall)
                 }
             }
+            item(key = "receipt") { ReceiptSection(txn.id) }
+            if (!txn.pending) item(key = "tags") { TagsSection(txn.id) }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (txn.transferId == null) com.promoney.app.ui.components.PrimaryButton("Edit", false, { go(R.txnEdit(txn.id)) })

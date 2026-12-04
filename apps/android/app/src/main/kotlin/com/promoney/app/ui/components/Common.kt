@@ -29,7 +29,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.background
 import com.promoney.app.R
-import com.promoney.designsystem.ProMoneyTokens
+import com.promoney.app.ui.theme.LocalFinanceColors
 
 /** Error code (shared with web + database) → user-facing string. */
 @StringRes
@@ -120,7 +120,7 @@ fun FormScaffold(content: @Composable () -> Unit) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(ProMoneyTokens.Dark.bgCanvas, ProMoneyTokens.Dark.bgGradientEnd)))
+            .background(Brush.verticalGradient(listOf(LocalFinanceColors.current.canvas, LocalFinanceColors.current.gradientEnd)))
             .safeDrawingPadding()
             .imePadding(),
         contentAlignment = Alignment.TopCenter,
@@ -133,7 +133,7 @@ fun FormScaffold(content: @Composable () -> Unit) {
                 .padding(horizontal = 16.dp, vertical = 32.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground)
+            LogoLockup()
             Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) { content() }
             }

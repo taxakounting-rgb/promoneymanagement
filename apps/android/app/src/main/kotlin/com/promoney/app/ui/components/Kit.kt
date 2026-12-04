@@ -26,6 +26,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
@@ -144,7 +146,7 @@ fun ErrorState(code: String, onRetry: () -> Unit) {
 }
 
 @Composable
-fun EmptyState(title: String, body: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
+fun EmptyState(title: String, body: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) = EnterAnimated {
     Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, style = MaterialTheme.typography.titleMedium)
         Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -171,8 +173,8 @@ fun MoneyText(amount: BigDecimal, currency: String, modifier: Modifier = Modifie
 }
 
 @Composable
-fun SectionCard(title: String? = null, modifier: Modifier = Modifier, trailing: @Composable (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    Card(modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+fun SectionCard(title: String? = null, modifier: Modifier = Modifier, trailing: @Composable (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) = EnterAnimated {
+    Card(modifier.fillMaxWidth().motionSize(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (title != null || trailing != null) Row(verticalAlignment = Alignment.CenterVertically) {
                 if (title != null) Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).semantics { heading() })
@@ -220,7 +222,11 @@ fun KeyMoney(key: String, amount: BigDecimal, currency: String, colorBySign: Boo
 
 @Composable
 fun Progress(fraction: Float, color: Color = LocalFinanceColors.current.brand, label: String) {
-    LinearProgressIndicator(progress = { fraction.coerceIn(0f, 1f) }, color = color, trackColor = LocalFinanceColors.current.surface2,
+    val target = fraction.coerceIn(0f, 1f)
+    val animated = if (com.promoney.app.ui.theme.LocalMotion.current)
+        androidx.compose.animation.core.animateFloatAsState(target, androidx.compose.animation.core.tween(900, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "progress").value
+    else target
+    LinearProgressIndicator(progress = { animated }, color = color, trackColor = LocalFinanceColors.current.surface2,
         modifier = Modifier.fillMaxWidth().height(8.dp).semantics { contentDescription = label })
 }
 
@@ -245,6 +251,17 @@ fun EstimateBadge(text: String = "Estimate") {
 }
 
 /** LazyColumn with consistent padding for list screens (use inside LoadContent, which applies the scaffold padding). */
+/** Tappable "Archived (n)" style header; the caller renders the rows when [expanded]. */
+@Composable
+fun CollapsibleHeader(title: String, count: Int, expanded: Boolean, onToggle: () -> Unit) {
+    androidx.compose.material3.TextButton(onClick = onToggle, modifier = Modifier.fillMaxWidth()) {
+        Text("$title ($count)", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+        androidx.compose.material3.Icon(
+            if (expanded) androidx.compose.material.icons.Icons.Filled.KeyboardArrowUp else androidx.compose.material.icons.Icons.Filled.KeyboardArrowDown,
+            contentDescription = if (expanded) "Hide" else "Show")
+    }
+}
+
 @Composable
 fun ListBody(content: LazyListScope.() -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),

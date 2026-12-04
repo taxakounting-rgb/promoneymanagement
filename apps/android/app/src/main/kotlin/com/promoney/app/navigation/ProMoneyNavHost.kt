@@ -159,8 +159,16 @@ class StartViewModel @Inject constructor(
     val deepLinks: DeepLinkEvents,
 ) : ViewModel() {
     val destination = MutableStateFlow<String?>(null)
+    /** Set when this version is below app_config.min_supported_version (blocking update screen). */
+    val requiredUpdate = MutableStateFlow<com.promoney.app.data.remote.AppConfigDto?>(null)
 
     init {
+        viewModelScope.launch {
+            runCatching { account.appConfig() }.getOrNull()?.let { c ->
+                if (com.promoney.core.ui.AppVersion.check(com.promoney.app.BuildConfig.VERSION_NAME, c.minSupportedVersion, c.latestVersion) ==
+                    com.promoney.core.ui.AppVersion.Update.REQUIRED) requiredUpdate.value = c
+            }
+        }
         viewModelScope.launch {
             val status = auth.sessionStatus.first { it !is SessionStatus.Initializing }
             destination.value = when {
@@ -187,8 +195,28 @@ class StartViewModel @Inject constructor(
 fun ProMoneyRoot() {
     val start: StartViewModel = hiltViewModel()
     val theme by start.prefs.themeFlow.collectAsState(initial = "dark")
+    val palette by start.prefs.paletteFlow.collectAsState(initial = com.promoney.core.theme.Palettes.DEFAULT)
+    val animationsOn by start.prefs.animationsFlow.collectAsState(initial = true)
+    val context = LocalContext.current
+    // Respect the phone's "Remove animations" accessibility setting as well as the in-app toggle.
+    val systemMotion = remember {
+        android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
+    }
     val dark = when (theme) { "light" -> false; "system" -> isSystemInDarkTheme(); else -> true }
-    ProMoneyTheme(darkTheme = dark) { ProMoneyNavHost(start = start) }
+    // Status/navigation bar icons follow the app theme, not the system theme.
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.SideEffect {
+        (view.context as? android.app.Activity)?.window?.let { w ->
+            androidx.core.view.WindowCompat.getInsetsController(w, view).apply {
+                isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark
+            }
+        }
+    }
+    val forced by start.requiredUpdate.collectAsState()
+    ProMoneyTheme(darkTheme = dark, paletteId = palette, motion = animationsOn && systemMotion) {
+        val f = forced
+        if (f != null) com.promoney.app.ui.lock.UpdateRequiredScreen(f) else ProMoneyNavHost(start = start)
+    }
 }
 
 private val TOP_LEVEL = setOf(R.HOME, R.TXNS, R.PLAN, R.MORE)
@@ -262,7 +290,23 @@ fun ProMoneyNavHost(nav: NavHostController = rememberNavController(), start: Sta
             },
         ) { pad ->
             Box(Modifier.padding(bottom = if (showBar) pad.calculateBottomPadding() else androidx.compose.ui.unit.Dp(0f))) {
-                NavHost(navController = nav, startDestination = first) {
+                val motion = com.promoney.app.ui.theme.LocalMotion.current
+                fun isTab(r: String?) = r in TOP_LEVEL
+                NavHost(
+                    navController = nav, startDestination = first,
+                    // Forward: slide in from the right + fade. Back: reverse. Between tabs: cross-fade only.
+                    enterTransition = {
+                        if (!motion) androidx.compose.animation.EnterTransition.None
+                        else if (isTab(initialState.destination.route) && isTab(targetState.destination.route)) androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220))
+                        else androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(260)) + androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(300)) { it / 6 }
+                    },
+                    exitTransition = { if (!motion) androidx.compose.animation.ExitTransition.None else androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200)) },
+                    popEnterTransition = { if (!motion) androidx.compose.animation.EnterTransition.None else androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)) },
+                    popExitTransition = {
+                        if (!motion) androidx.compose.animation.ExitTransition.None
+                        else androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200)) + androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(260)) { it / 6 }
+                    },
+                ) {
                     composable(Routes.WELCOME) { WelcomeSlides { scope.launch { start.prefs.setWelcomeSeen() }; nav.navigate(Routes.SIGNUP) { popUpTo(0) { inclusive = true } } } }
                     composable(Routes.SIGNUP) {
                         SignupScreen(onSignedIn = { nav.navigate(Routes.ONBOARDING) { popUpTo(0) { inclusive = true } } }, onGoToLogin = { nav.navigate(Routes.LOGIN) })
@@ -340,6 +384,8 @@ fun ProMoneyNavHost(nav: NavHostController = rememberNavController(), start: Sta
                     composable(R.PROFILE) { ProfileScreen(::back) }
                     composable(R.PRIVACY) { PrivacyScreen(::back) }
                     composable(R.ABOUT) { AboutScreen(::back) }
+                    composable(R.DASHBOARD_LAYOUT) { com.promoney.app.ui.home.DashboardLayoutScreen(::back) }
+                    composable(R.TAGS) { com.promoney.app.ui.txn.TagsScreen(::back, ::go) }
                     composable(R.SYNC) { SyncScreen(::back) }
                     composable(R.CATEGORIES) { CategoriesScreen(::back) }
                 }

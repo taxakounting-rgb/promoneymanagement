@@ -108,6 +108,11 @@ class AutomationRepository @Inject constructor(private val remote: Remote, priva
 
     /** A price change is recorded automatically in subscription_price_history by a database trigger. */
     suspend fun changePrice(s: SubscriptionDto, newAmount: BigDecimal) = remote.update("subscriptions", s.id, s.version, row("amount" to newAmount))
+    /** Undo a cancellation: the subscription and its renewal schedule become active again. */
+    suspend fun reactivateSubscription(s: SubscriptionDto, rule: RecurringRuleDto?) {
+        remote.update("subscriptions", s.id, s.version, row("status" to "active", "cancelled_at" to null))
+        rule?.let { resume(it) }
+    }
     suspend fun cancelSubscription(s: SubscriptionDto) = remote.update("subscriptions", s.id, s.version, row("status" to "cancelled", "cancelled_at" to java.time.Instant.now().toString()))
 
     /** Monthly equivalent of a subscription price (for totals). */
@@ -130,7 +135,11 @@ class AutomationRepository @Inject constructor(private val remote: Remote, priva
         val rules = rules().filter { it.status == "active" }
         val bills = bills().associateBy { it.recurringRuleId }
         val subs = subscriptions().associateBy { it.recurringRuleId }
-        for (r in rules) for (d in Recurrence.between(toRule(r), from, to)) {
+        // A paused/archived bill or a paused/cancelled subscription keeps its rule row, so skip it here:
+        // otherwise it would still show in the calendar and trigger due reminders.
+        val silenced = bills.values.filter { it.status != "active" }.map { it.recurringRuleId } +
+            subs.values.filter { it.status != "active" && it.status != "trial" }.map { it.recurringRuleId }
+        for (r in rules) if (r.id !in silenced) for (d in Recurrence.between(toRule(r), from, to)) {
             val kind = when {
                 bills.containsKey(r.id) -> EventKind.BILL
                 subs.containsKey(r.id) -> EventKind.SUBSCRIPTION

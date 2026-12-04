@@ -8,6 +8,7 @@
     <style name="Theme.ProMoney.Splash" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/canvas</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="windowSplashScreenIconBackgroundColor">#FF5B4BE8</item>
         <item name="postSplashScreenTheme">@style/Theme.ProMoney</item>
     </style>
 </resources>

@@ -138,7 +138,8 @@ fun TxnFormScreen(back: () -> Unit, initialKind: String = "expense", editId: Str
             }
             val id = r.ledger.addTransaction(LedgerRepository.NewTxn(kind, acct.id, amt, txnCurrency, d, categoryId, description.ifBlank { null },
                 notes.ifBlank { null }, method, refundOf, acctAmount, if (ocrJson != null) "ocr" else "manual"))
-            receiptPath?.let { p -> runCatching { r.account.attachReceipt(id, java.io.File(p).readBytes(), ocrJson) } }
+            receiptPath?.let { p -> java.io.File(p).takeIf { it.exists() }?.let { f -> r.account.queueReceipt(id, f, ocrJson) } }
+            runCatching { r.ledger.syncNow(); r.account.flushPendingReceipts { r.ledger.isSynced(it) } }
         }
     }
 

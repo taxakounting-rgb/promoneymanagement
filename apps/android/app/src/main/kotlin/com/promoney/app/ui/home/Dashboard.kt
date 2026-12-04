@@ -11,6 +11,10 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.foundation.layout.fillMaxSize
+import com.promoney.app.ui.theme.LocalMotion
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -70,7 +74,18 @@ fun DashboardScreen(go: (String) -> Unit) {
     val categories by r.ledger.categories.collectAsState(initial = emptyList())
     val verifyDismissed by r.prefs.verifyBannerDismissed.collectAsState(initial = true)
     var verifySent by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { r.write { r.ledger.currencies(); r.ledger.syncNow() } }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val layoutRaw by r.prefs.dashboardLayoutFlow.collectAsState(initial = null)
+    val layout = remember(layoutRaw) { com.promoney.core.ui.DashboardLayout.parse(layoutRaw) }
+    val dismissedUpdate by r.prefs.updateDismissedFlow.collectAsState(initial = null)
+    val updateLoad = rememberLoad { r.account.appConfig()?.let { c ->
+        when (com.promoney.core.ui.AppVersion.check(com.promoney.app.BuildConfig.VERSION_NAME, c.minSupportedVersion, c.latestVersion)) {
+            com.promoney.core.ui.AppVersion.Update.NONE -> null
+            com.promoney.core.ui.AppVersion.Update.OPTIONAL -> c to false
+            com.promoney.core.ui.AppVersion.Update.REQUIRED -> c to true
+        } } }
+    val update = (updateLoad.state as? Load.Ready)?.value
+    LaunchedEffect(Unit) { r.write { r.ledger.currencies(); r.ledger.syncNow(); r.account.flushPendingReceipts { r.ledger.isSynced(it) } } }
 
     val profile = rememberLoad { r.account.profile() to r.account.settings() }
     val reporting = (profile.state as? Load.Ready)?.value?.second?.reportingCurrency ?: (profile.state as? Load.Ready)?.value?.first?.defaultCurrency ?: "PKR"
@@ -106,47 +121,58 @@ fun DashboardScreen(go: (String) -> Unit) {
                     return@ListBody
                 }
                 val ex = (extras.state as? Load.Ready)?.value
-                item { NetWorthCard(accts, reporting, ex) }
-                item { MonthCard(ex?.flow, reporting, month) { go(R.TXNS) } }
-                val score = ex?.health?.score
-                if (score != null) item {
-                    SectionCard("Financial health", trailing = { TextButton(onClick = { go(R.INSIGHTS) }) { Text("Breakdown") } }) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("$score", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
-                            Text(" / 100 · ${com.promoney.app.ui.components.pretty(ex.health.grade ?: "")}", modifier = Modifier.padding(start = 8.dp))
-                        }
-                        Progress(score / 100f, label = "Health score $score of 100")
-                    }
-                }
-                item {
-                    SectionCard("Accounts", trailing = { TextButton(onClick = { go(R.ACCOUNTS) }) { Text("All") } }) {
-                        accts.filter { !it.archived && !it.isLiability }.take(5).forEach { a ->
-                            KeyMoney(a.name + if (a.pendingDelta.signum() != 0) " · pending" else "", a.balance, a.currency)
-                        }
-                    }
-                }
-                ex?.cards?.takeIf { it.isNotEmpty() }?.let { cards -> item {
-                    SectionCard("Credit cards", trailing = { TextButton(onClick = { go(R.CARDS) }) { Text("All") } }) {
-                        cards.forEach { c ->
-                            KeyMoney("${c.bankName} · owed", c.outstanding, c.currencyCode)
-                            KeyMoney("Available", c.availableCredit, c.currencyCode)
-                            Progress(((c.utilizationPct ?: BigDecimal.ZERO).toFloat() / 100f), if ((c.utilizationPct ?: BigDecimal.ZERO) > BigDecimal(30)) LocalFinanceColors.current.warning else LocalFinanceColors.current.brand,
-                                "Utilisation ${c.utilizationPct ?: 0}%")
+                update?.let { (cfg, required) -> if (!required && dismissedUpdate != cfg.latestVersion) item(key = "update") {
+                    SectionCard("Update available · ${cfg.latestVersion}") {
+                        Text(cfg.updateMessage ?: "A newer version of ProMoney is available.", style = MaterialTheme.typography.bodyMedium)
+                        Row {
+                            cfg.storeUrl?.let { url -> TextButton(onClick = { runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) } }) { Text("Update") } }
+                            TextButton(onClick = { r.write { r.prefs.dismissUpdate(cfg.latestVersion) } }) { Text("Later") }
                         }
                     }
                 } }
-                ex?.budget?.let { v -> item {
-                    SectionCard(v.budget.name, trailing = { TextButton(onClick = { go(R.budget(v.budget.id)) }) { Text("Open") } }) {
-                        v.total?.let { BudgetBar("Total", it, v.budget.currencyCode) }
-                        v.lines.take(4).forEach { BudgetBar(it.name, it.status, v.budget.currencyCode) }
+                for (w in layout.filter { it.visible }) when (w.id) {
+                    "net_worth" -> item(key = w.id) { NetWorthCard(accts, reporting, ex) }
+                    "month" -> item(key = w.id) { MonthCard(ex?.flow, reporting, month) { go(R.TXNS) } }
+                    "health" -> ex?.health?.score?.let { score -> item(key = w.id) {
+                        SectionCard("Financial health", trailing = { TextButton(onClick = { go(R.INSIGHTS) }) { Text("Breakdown") } }) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("$score", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+                                Text(" / 100 · ${com.promoney.app.ui.components.pretty(ex.health.grade ?: "")}", modifier = Modifier.padding(start = 8.dp))
+                            }
+                            Progress(score / 100f, label = "Health score $score of 100")
+                        }
+                    } }
+                    "accounts" -> item(key = w.id) {
+                        SectionCard("Accounts", trailing = { TextButton(onClick = { go(R.ACCOUNTS) }) { Text("All") } }) {
+                            accts.filter { !it.archived && !it.isLiability }.take(5).forEach { a ->
+                                KeyMoney(a.name + if (a.pendingDelta.signum() != 0) " · pending" else "", a.balance, a.currency)
+                            }
+                        }
                     }
-                } }
-                item {
-                    SectionCard("Recent transactions", trailing = { TextButton(onClick = { go(R.TXNS) }) { Text("View all") } }) {
-                        if (recent.isEmpty()) Text("No transactions yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        recent.forEach { t -> TxnRow(t, categories.firstOrNull { it.id == t.categoryId }?.name, accts.firstOrNull { it.id == t.accountId }?.name) { go(R.txn(t.id)) } }
+                    "cards" -> ex?.cards?.takeIf { it.isNotEmpty() }?.let { cards -> item(key = w.id) {
+                        SectionCard("Credit cards", trailing = { TextButton(onClick = { go(R.CARDS) }) { Text("All") } }) {
+                            cards.forEach { c ->
+                                KeyMoney("${c.bankName} · owed", c.outstanding, c.currencyCode)
+                                KeyMoney("Available", c.availableCredit, c.currencyCode)
+                                Progress(((c.utilizationPct ?: BigDecimal.ZERO).toFloat() / 100f), if ((c.utilizationPct ?: BigDecimal.ZERO) > BigDecimal(30)) LocalFinanceColors.current.warning else LocalFinanceColors.current.brand,
+                                    "Utilisation ${c.utilizationPct ?: 0}%")
+                            }
+                        }
+                    } }
+                    "budget" -> ex?.budget?.let { v -> item(key = w.id) {
+                        SectionCard(v.budget.name, trailing = { TextButton(onClick = { go(R.budget(v.budget.id)) }) { Text("Open") } }) {
+                            v.total?.let { BudgetBar("Total", it, v.budget.currencyCode) }
+                            v.lines.take(4).forEach { BudgetBar(it.name, it.status, v.budget.currencyCode) }
+                        }
+                    } }
+                    "recent" -> item(key = w.id) {
+                        SectionCard("Recent transactions", trailing = { TextButton(onClick = { go(R.TXNS) }) { Text("View all") } }) {
+                            if (recent.isEmpty()) Text("No transactions yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            recent.forEach { t -> TxnRow(t, categories.firstOrNull { it.id == t.categoryId }?.name, accts.firstOrNull { it.id == t.accountId }?.name) { go(R.txn(t.id)) } }
+                        }
                     }
                 }
+                item(key = "customize") { TextButton(onClick = { go(R.DASHBOARD_LAYOUT) }, modifier = Modifier.fillMaxWidth()) { Text("Customize dashboard") } }
             }
         }
     }
@@ -165,7 +191,7 @@ private fun NetWorthCard(accts: List<AccountUi>, currency: String, ex: Extras?) 
     SectionCard("Net worth") {
         val nw = ex?.netWorth
         if (nw != null) {
-            MoneyText(nw.netWorth, currency, style = MaterialTheme.typography.headlineMedium.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace))
+            com.promoney.app.ui.components.AnimatedAmount(nw.netWorth, currency, style = MaterialTheme.typography.headlineMedium.copy(fontFamily = com.promoney.app.ui.theme.MoneyFont))
             KeyMoney("Assets", nw.assets, currency)
             KeyMoney("Liabilities", nw.liabilities, currency)
             if (!nw.missingRates.isNullOrEmpty()) Text("Not included — no exchange rate yet for: ${nw.missingRates.joinToString()}", style = MaterialTheme.typography.bodySmall, color = LocalFinanceColors.current.warning)
@@ -173,7 +199,7 @@ private fun NetWorthCard(accts: List<AccountUi>, currency: String, ex: Extras?) 
         } else {
             // Offline: same-currency accounts only, from the local ledger.
             val same = accts.filter { it.currency == currency && it.entity.includeInNetWorth && !it.archived }
-            MoneyText(same.fold(BigDecimal.ZERO) { s, a -> s + a.balance }, currency, style = MaterialTheme.typography.headlineMedium)
+            com.promoney.app.ui.components.AnimatedAmount(same.fold(BigDecimal.ZERO) { s, a -> s + a.balance }, currency, style = MaterialTheme.typography.headlineMedium.copy(fontFamily = com.promoney.app.ui.theme.MoneyFont))
             Text("Offline · $currency accounts only", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -204,3 +230,35 @@ fun BudgetBar(name: String, s: Budgets.Status, currency: String) {
     }
 }
 
+
+private val WIDGET_NAMES = mapOf(
+    "net_worth" to "Net worth", "month" to "This month", "health" to "Financial health", "accounts" to "Accounts",
+    "cards" to "Credit cards", "budget" to "Budget", "recent" to "Recent transactions",
+)
+
+/** Show, hide and reorder dashboard cards (saved on this device). */
+@Composable
+fun DashboardLayoutScreen(back: () -> Unit) {
+    val r = repos()
+    val raw by r.prefs.dashboardLayoutFlow.collectAsState(initial = null)
+    val items = com.promoney.core.ui.DashboardLayout.parse(raw)
+    fun save(l: List<com.promoney.core.ui.DashboardLayout.Item>) = r.write { r.prefs.setDashboardLayout(com.promoney.core.ui.DashboardLayout.serialize(l)) }
+    com.promoney.app.ui.components.ScreenScaffold("Customize dashboard", onBack = back) { pad ->
+        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize().padding(pad), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item { Text("Turn cards on or off and move them up or down. Saved on this device.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            items(items.size, key = { items[it].id }) { i ->
+                val w = items[i]
+                androidx.compose.material3.Card(Modifier.fillMaxWidth().then(if (LocalMotion.current) Modifier.animateItem() else Modifier)) {
+                    Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(WIDGET_NAMES[w.id] ?: w.id, Modifier.weight(1f), color = if (w.visible) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+                        IconButton(onClick = { save(com.promoney.core.ui.DashboardLayout.move(items, i, -1)) }, enabled = i > 0) { Icon(Icons.Filled.KeyboardArrowUp, "Move ${WIDGET_NAMES[w.id]} up") }
+                        IconButton(onClick = { save(com.promoney.core.ui.DashboardLayout.move(items, i, 1)) }, enabled = i < items.lastIndex) { Icon(Icons.Filled.KeyboardArrowDown, "Move ${WIDGET_NAMES[w.id]} down") }
+                        androidx.compose.material3.Switch(w.visible, { save(com.promoney.core.ui.DashboardLayout.toggle(items, w.id)) })
+                    }
+                }
+            }
+            item { TextButton(onClick = { r.write { r.prefs.setDashboardLayout("") } }) { Text("Reset to default") } }
+        }
+    }
+}
