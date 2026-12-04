@@ -10,7 +10,7 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.
 - **Home:**
   - a greeting with initials;
   - a gradient balance card showing net worth, this month's income and expenses (compact K/M) and budget used %;
-  - quick actions (Transfer, Voucher = scan receipt, Request = debts & loans, Send = pay card);
+  - quick actions to real features (Transfer, Goals, Budgets, Bills);
   - the last 5 transactions with "See all".
   The optional cards (budget, health, accounts, cards) and "Customize home" are kept.
 - **Statistics screen (new):** an Income/Expenses toggle and a Weekly/Monthly/Yearly toggle. It shows a smooth line chart with a tooltip on the highest point, totals, and the matching transactions. The figures come from the local ledger; transfers are excluded and refunds reduce expenses (`core` `StatsSeries`).

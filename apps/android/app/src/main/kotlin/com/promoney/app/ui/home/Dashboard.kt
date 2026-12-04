@@ -16,10 +16,9 @@ import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.PieChart
-import androidx.compose.material.icons.filled.DocumentScanner
-import androidx.compose.material.icons.filled.CallReceived
+import androidx.compose.material.icons.filled.Savings
+import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material.icons.automirrored.filled.CompareArrows
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -293,23 +292,23 @@ private fun HeroStat(icon: androidx.compose.ui.graphics.vector.ImageVector, labe
     }
 }
 
-/** Transfer · Voucher (scan a receipt) · Request (money owed to you) · Send (pay a credit card). */
+/** Shortcuts to real app features: Transfer · Savings goals · Budgets · Bills. */
 @Composable
 internal fun QuickActions(go: (String) -> Unit) {
-    data class A(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val tint: com.promoney.app.ui.theme.Tint, val route: String)
+    data class A(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val tint: com.promoney.app.ui.theme.Tint, val route: String, val spoken: String = label)
     val actions = listOf(
         A("Transfer", Icons.AutoMirrored.Filled.CompareArrows, com.promoney.app.ui.theme.tint { blue(it) }, R.transfer()),
-        A("Voucher", Icons.Filled.DocumentScanner, com.promoney.app.ui.theme.tint { violet(it) }, R.SCAN),
-        A("Request", Icons.Filled.CallReceived, com.promoney.app.ui.theme.tint { amber(it) }, R.DEBTS),
-        A("Send", Icons.AutoMirrored.Filled.Send, com.promoney.app.ui.theme.tint { pink(it) }, R.transfer("card_payment")),
+        A("Goals", Icons.Filled.Savings, com.promoney.app.ui.theme.tint { green(it) }, R.SAVINGS, "Savings goals"),
+        A("Budgets", Icons.Filled.PieChart, com.promoney.app.ui.theme.tint { amber(it) }, R.BUDGETS),
+        A("Bills", Icons.Filled.EventNote, com.promoney.app.ui.theme.tint { pink(it) }, R.BILLS),
     )
     com.promoney.app.ui.components.PlainCard(padding = 12.dp) {
         Row(Modifier.fillMaxWidth()) {
             actions.forEach { a ->
-                Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).pressable(label = a.label) { go(a.route) }.padding(vertical = 6.dp),
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).pressable(label = a.spoken) { go(a.route) }.padding(vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     com.promoney.app.ui.components.IconTile(a.icon, a.tint)
-                    Text(a.label, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 6.dp))
+                    Text(a.label, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false, modifier = Modifier.padding(top = 6.dp))
                 }
             }
         }
