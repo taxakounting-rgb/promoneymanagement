@@ -53,6 +53,8 @@ class LedgerRepository @Inject constructor(
     }
     val categories: Flow<List<CategoryEntity>> = dao.observeCategories()
     fun transactions(from: LocalDate, to: LocalDate) = dao.observeTransactions(from.toString(), to.toString())
+    /** All cached transactions, newest first. */
+    val allTransactions = dao.observeAllTransactions()
     fun accountTransactions(accountId: String) = dao.observeAccountTransactions(accountId)
     fun recent(limit: Int = 10) = dao.observeRecent(limit)
     fun transaction(id: String) = dao.observeTransaction(id)
@@ -97,7 +99,7 @@ class LedgerRepository @Inject constructor(
         if (t.currency != account.currencyCode && t.accountAmount == null) throw IllegalArgumentException("fx_account_amount_required")
         val entity = TxnEntity(id, t.accountId, t.kind, "posted", t.amount.toPlainString(), t.currency,
             (t.accountAmount ?: t.amount).toPlainString(), t.date.toString(), t.description, t.notes, t.categoryId, t.paymentMethod,
-            null, t.refundOfId, null, t.source, null, 1, pending = true)
+            null, t.refundOfId, null, t.source, null, 1, pending = true, createdAt = java.time.Instant.now().toString())
         val payload = row(
             "id" to id, "account_id" to t.accountId, "kind" to t.kind, "amount" to t.amount, "currency_code" to t.currency,
             "account_amount" to t.accountAmount, "txn_date" to t.date.toString(), "description" to t.description, "notes" to t.notes,
@@ -158,11 +160,12 @@ class LedgerRepository @Inject constructor(
         if (purpose == "card_payment" && dst.type != "credit_card") throw IllegalArgumentException("card_payment_target_not_card")
         val id = Remote.newId(); val outId = Remote.newId(); val inId = Remote.newId()
         val received = toAmount ?: amount
+        val now = java.time.Instant.now()
         val legs = listOf(
             TxnEntity(outId, from, "transfer_out", "posted", amount.toPlainString(), src.currencyCode, amount.toPlainString(), date.toString(),
-                description, null, null, null, id, null, null, "manual", null, 1, true),
+                description, null, null, null, id, null, null, "manual", null, 1, true, now.toString()),
             TxnEntity(inId, to, "transfer_in", "posted", received.toPlainString(), dst.currencyCode, received.toPlainString(), date.toString(),
-                description, null, null, null, id, null, null, "manual", null, 1, true),
+                description, null, null, null, id, null, null, "manual", null, 1, true, now.plusMillis(1).toString()),
         )
         val params = row("p_id" to id, "p_from_account" to from, "p_to_account" to to, "p_from_amount" to amount, "p_date" to date.toString(),
             "p_to_amount" to toAmount, "p_purpose" to purpose, "p_description" to description, "p_fee_amount" to fee,

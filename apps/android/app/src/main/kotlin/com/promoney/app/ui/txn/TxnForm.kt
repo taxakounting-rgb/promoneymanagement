@@ -290,7 +290,7 @@ internal fun CategoryGrid(items: List<CategoryEntity>, selected: String?, onPick
 @Composable
 fun GradientButton(text: String, loading: Boolean, onClick: () -> Unit) {
     Box(Modifier.fillMaxWidth().height(56.dp)
-        .shadow(12.dp, androidx.compose.foundation.shape.RoundedCornerShape(16.dp), ambientColor = androidx.compose.ui.graphics.Color(0x551A56DB), spotColor = androidx.compose.ui.graphics.Color(0x881A56DB))
+        .shadow(12.dp, androidx.compose.foundation.shape.RoundedCornerShape(16.dp), ambientColor = androidx.compose.ui.graphics.Color(0x554F46E5), spotColor = androidx.compose.ui.graphics.Color(0x884F46E5))
         .clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
         .background(androidx.compose.ui.graphics.Brush.horizontalGradient(com.promoney.app.ui.theme.ActionGradient))
         .then(com.promoney.app.ui.components.pressableModifier(text, enabled = !loading, onClick = onClick)), contentAlignment = Alignment.Center) {

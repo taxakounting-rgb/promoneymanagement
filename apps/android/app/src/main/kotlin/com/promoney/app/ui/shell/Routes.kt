@@ -55,7 +55,6 @@ object R {
     const val EXPORT = "export"
     const val FAMILY = "family"
     const val INSIGHTS = "insights"
-    const val VAULT = "documents"
     const val NOTIFICATIONS = "notifications"
     const val SETTINGS = "settings"
     const val SECURITY = "security"

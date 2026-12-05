@@ -37,33 +37,7 @@ import androidx.compose.ui.unit.dp
 import com.promoney.app.ui.theme.LocalFinanceColors
 import com.promoney.core.theme.Palettes
 
-private fun c(s: String) = Color(android.graphics.Color.parseColor(s))
-
-/** Grid of palette swatches (gradient circles) with the current one ticked. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun PalettePicker(selected: String, dark: Boolean, onSelect: (String) -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Palettes.all.forEach { p ->
-            val s = if (dark) p.dark else p.light
-            val isSel = p.id == selected
-            val ring by animateDpAsState(if (isSel) 3.dp else 1.dp, label = "ring")
-            Column(horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.width(64.dp).clickable(role = Role.RadioButton) { onSelect(p.id) }
-                    .semantics { contentDescription = "${p.name} theme"; this.selected = isSel }) {
-                Box(Modifier.size(48.dp).clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(c(s.brand), c(s.brandSecondary), c(s.accent))))
-                    .border(ring, if (isSel) MaterialTheme.colorScheme.onBackground else c(s.border), CircleShape),
-                    contentAlignment = Alignment.Center) {
-                    if (isSel) Icon(Icons.Filled.Check, null, tint = Color.White)
-                }
-                Text(p.name, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp))
-            }
-        }
-    }
-}
-
-/** Small live preview of the current theme: a card with income, expense and a button. */
+/** A small live preview of the current theme (balance card, money colours). */
 @Composable
 fun ThemePreview() {
     val fc = LocalFinanceColors.current

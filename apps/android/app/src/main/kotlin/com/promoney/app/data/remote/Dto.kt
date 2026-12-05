@@ -105,6 +105,7 @@ import kotlinx.serialization.Serializable
     @SerialName("reconciled_at") val reconciledAt: String? = null,
     @SerialName("deleted_at") val deletedAt: String? = null,
     @SerialName("updated_at") val updatedAt: String? = null,
+    @SerialName("created_at") val createdAt: String? = null,
     val version: Int = 1,
 )
 

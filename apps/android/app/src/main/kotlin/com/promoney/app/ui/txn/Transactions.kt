@@ -1,5 +1,6 @@
 package com.promoney.app.ui.txn
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -89,17 +90,24 @@ private enum class KindFilter(val label: String, val kinds: Set<String>?) {
     TRANSFER("Transfers", setOf("transfer_in", "transfer_out")), REFUND("Refunds", setOf("refund")),
 }
 
-/** List · month pagination · filter by kind/account/category · search · totals (transfers excluded). */
+/**
+ * Transactions as a bank statement: month by month, newest first in a fixed order (date, then the
+ * time each entry was made), with Date | Details | Amount (Dr/Cr) | Balance columns and an
+ * opening/closing summary. Pick one account for its own statement, or "All accounts" for the
+ * combined balance (shown when every account uses one currency). Search and filters narrow the
+ * rows; each row keeps its true balance.
+ */
 @Composable
-fun TransactionsScreen(go: (String) -> Unit, back: (() -> Unit)? = null) {
+fun TransactionsScreen(go: (String) -> Unit, back: (() -> Unit)? = null, initialAccount: String? = null) {
     val r = repos()
+    val fc = LocalFinanceColors.current
     var ym by rememberSaveable { mutableStateOf(YearMonth.now().toString()) }
     val month = YearMonth.parse(ym)
-    val txns by r.ledger.transactions(month.atDay(1), month.atEndOfMonth()).collectAsState(initial = null)
+    val all by r.ledger.allTransactions.collectAsState(initial = null)
     val accounts by r.ledger.accounts.collectAsState(initial = emptyList())
     val categories by r.ledger.categories.collectAsState(initial = emptyList())
     var kind by rememberSaveable { mutableStateOf(KindFilter.ALL) }
-    var accountId by rememberSaveable { mutableStateOf<String?>(null) }
+    var accountId by rememberSaveable { mutableStateOf(initialAccount) }
     var categoryId by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var showFilters by remember { mutableStateOf(false) }
@@ -107,53 +115,80 @@ fun TransactionsScreen(go: (String) -> Unit, back: (() -> Unit)? = null) {
     ScreenScaffold("Transactions", onBack = back, onAdd = { go(R.txnNew()) }, addLabel = "Add transaction", actions = {
         IconButton(onClick = { showFilters = !showFilters }) { Icon(Icons.Filled.FilterList, "Filters") }
     }) { pad ->
-        LoadContent(if (txns == null) Load.Loading else Load.Ready(txns!!), onRetry = { r.write { r.ledger.syncNow() } }, padding = pad) { all ->
-            val shown = all.filter { t ->
-                (kind.kinds == null || t.kind in kind.kinds!!) && (accountId == null || t.accountId == accountId) &&
+        LoadContent(if (all == null) Load.Loading else Load.Ready(all!!), onRetry = { r.write { r.ledger.syncNow() } }, padding = pad) { everything ->
+            // Scope: one account, or all of them.
+            val scopeAccounts = accounts.filter { accountId == null || it.id == accountId }
+            val scoped = everything.filter { t -> accountId == null || t.accountId == accountId }
+            val currencies = scopeAccounts.map { it.currency }.toSet()
+            val currency = currencies.singleOrNull()
+            val current = scopeAccounts.fold(BigDecimal.ZERO) { s, a -> s + a.balance }
+            val lines = remember(scoped) { scoped.map { it.statementLine() } }
+            val balances = remember(lines, current, currency) { if (currency != null) com.promoney.core.finance.Statement.balancesAfter(lines, current) else null }
+            val from = month.atDay(1).toString(); val to = month.atEndOfMonth().toString()
+            val inMonth = scoped.filter { it.txnDate in from..to }
+            val shown = inMonth.filter { t ->
+                (kind.kinds == null || t.kind in kind.kinds!!) &&
                     (categoryId == null || t.categoryId == categoryId || categories.firstOrNull { it.id == t.categoryId }?.parentId == categoryId) &&
-                    (query.isBlank() || (t.description ?: "").contains(query, true) || (t.notes ?: "").contains(query, true) || t.amount.contains(query))
+                    (query.isBlank() || (t.description ?: "").contains(query, true) || (t.notes ?: "").contains(query, true) || t.amount.contains(query) ||
+                        (categories.firstOrNull { it.id == t.categoryId }?.name ?: "").contains(query, true))
             }
-            ListBody {
-                item {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+            // No gap between statement rows (they form one table); other blocks get 12 dp below them.
+            ListBody(spacing = 0.dp) {
+                item(key = "month") { Gap {
+                    Row(Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surface),
+                        verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = { ym = month.minusMonths(1).toString() }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous month") }
-                        Text("${month.month.name.lowercase().replaceFirstChar { it.uppercase() }} ${month.year}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                        IconButton(onClick = { ym = month.plusMonths(1).toString() }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next month") }
+                        Text("${month.month.name.lowercase().replaceFirstChar { it.uppercase() }} ${month.year}", style = MaterialTheme.typography.titleMedium,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { ym = month.plusMonths(1).toString() }, enabled = month < YearMonth.now()) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next month") }
                     }
-                }
-                item { OutlinedTextField(query, { query = it }, label = { Text("Search description, notes, amount") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
-                item { Chips(KindFilter.entries, kind, { it.label }) { kind = it } }
-                if (showFilters) item {
+                } }
+                item(key = "accounts") { Gap {
+                    val list = accounts.filter { !it.archived || it.id == accountId }
+                    Chips(listOf<com.promoney.app.data.repo.AccountUi?>(null) + list, list.firstOrNull { it.id == accountId }, { it?.name ?: "All accounts" }) { accountId = it?.id }
+                } }
+                item(key = "kind") { Gap { Chips(KindFilter.entries, kind, { it.label }) { kind = it } } }
+                if (showFilters) item(key = "filters") { Gap {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Picker("Account", accounts, accounts.firstOrNull { it.id == accountId }, { it.name }, { accountId = it.id }, noneLabel = "All accounts", onNone = { accountId = null })
+                        OutlinedTextField(query, { query = it }, label = { Text("Search description, category, notes, amount") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         Picker("Category", categories.filter { it.parentId == null }, categories.firstOrNull { it.id == categoryId }, { it.name }, { categoryId = it.id },
                             noneLabel = "All categories", onNone = { categoryId = null })
                     }
-                }
-                item { Totals(shown) }
-                if (shown.isEmpty()) item { EmptyState("No transactions", "Nothing matches this month and filter.", "Add transaction") { go(R.txnNew()) } }
-                items(shown, key = { it.id }) { t ->
-                    TxnRow(t, categories.firstOrNull { it.id == t.categoryId }?.name, accounts.firstOrNull { it.id == t.accountId }?.name,
-                        modifier = if (com.promoney.app.ui.theme.LocalMotion.current) Modifier.animateItem() else Modifier) { go(R.txn(t.id)) }
-                }
+                } }
+                item(key = "summary") { Gap {
+                    if (currency != null) {
+                        val title = (scopeAccounts.singleOrNull()?.name ?: "All accounts") + " · statement for " +
+                            month.month.name.lowercase().replaceFirstChar { it.uppercase() } + " ${month.year}"
+                        StatementSummary(com.promoney.core.finance.Statement.summary(lines, current, from, to), currency, title)
+                    } else Text("Your accounts use different currencies. Choose one account to see its running balance.",
+                        style = MaterialTheme.typography.bodySmall, color = fc.muted)
+                } }
+                item(key = "totals") { Gap { Totals(inMonth) } }
+                if (shown.isEmpty()) item(key = "empty") { Gap { EmptyState("No transactions", "Nothing matches this month and filter.", "Add transaction") { go(R.txnNew()) } } }
+                else statementRows(shown, balances, currency, { t -> categories.firstOrNull { it.id == t.categoryId }?.name },
+                    { t -> if (accountId == null) accounts.firstOrNull { it.id == t.accountId }?.name else null }) { go(R.txn(it.id)) }
             }
         }
     }
 }
+
+/** Wraps a block of the statement screen with the usual 12 dp gap below it. */
+@Composable
+private fun Gap(content: @Composable () -> Unit) = androidx.compose.foundation.layout.Box(Modifier.padding(bottom = 12.dp)) { content() }
 
 @Composable
 private fun Totals(txns: List<TxnEntity>) {
     // Per currency; transfers and adjustments are never income or expense.
     val byCcy = txns.groupBy { it.currencyCode }
     if (byCcy.isEmpty()) return
-    SectionCard("Totals") {
+    SectionCard("Income and expenses (transfers excluded)") {
         byCcy.forEach { (ccy, l) ->
             val inc = l.filter { it.kind == "income" }.fold(BigDecimal.ZERO) { s, t -> s + BigDecimal(t.amount) }
             val exp = l.filter { it.kind == "expense" }.fold(BigDecimal.ZERO) { s, t -> s + BigDecimal(t.amount) } -
                 l.filter { it.kind == "refund" }.fold(BigDecimal.ZERO) { s, t -> s + BigDecimal(t.amount) }
             KeyMoney("Income", inc, ccy, colorBySign = true)
             KeyMoney("Expenses (after refunds)", exp.negate(), ccy, colorBySign = true)
-            KeyMoney("Net", inc - exp, ccy, colorBySign = true)
+            KeyMoney("Saved this month", inc - exp, ccy, colorBySign = true)
         }
     }
 }

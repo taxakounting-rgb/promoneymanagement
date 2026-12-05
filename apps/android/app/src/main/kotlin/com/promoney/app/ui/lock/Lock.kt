@@ -129,9 +129,9 @@ fun WelcomeSlides(done: () -> Unit) {
                     Spacer(Modifier.height(32.dp))
                     Row(Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(50)).background(androidx.compose.ui.graphics.Color.White)
                         .pressable(label = "Get started", onClick = done), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Get Started", color = androidx.compose.ui.graphics.Color(0xFF1A56DB), style = MaterialTheme.typography.titleMedium)
+                        Text("Get Started", color = androidx.compose.ui.graphics.Color(0xFF4F46E5), style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.width(8.dp))
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = androidx.compose.ui.graphics.Color(0xFF1A56DB))
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = androidx.compose.ui.graphics.Color(0xFF4F46E5))
                     }
                 }
             }

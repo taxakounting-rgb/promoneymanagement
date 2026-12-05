@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,7 +47,11 @@ class Repos @Inject constructor(
 ) : ViewModel() {
     /** Runs a write; reports an error code (or null) to [done] on the main thread. */
     fun write(done: (String?) -> Unit = {}, block: suspend () -> Unit) {
-        viewModelScope.launch { done(attempt(block)) }
+        viewModelScope.launch {
+            val error = attempt(block)
+            if (error == null) com.promoney.app.data.DataBus.changed()   // every open screen reloads itself
+            done(error)
+        }
     }
 }
 
@@ -55,15 +60,36 @@ fun repos(): Repos = hiltViewModel()
 
 class Loader<T>(val state: Load<T>, val refreshing: Boolean, val refresh: () -> Unit)
 
-/** Loads [fetch] when [keys] change; refresh() reloads while keeping the current content (pull-to-refresh). */
+/** Last good result per loader (and keys), so a screen you come back to shows its data at once instead of a spinner. */
+private object LoadCache {
+    private val map = object : LinkedHashMap<String, Any?>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Any?>?) = size > 120
+    }
+    @Synchronized fun get(k: String): Load.Ready<Any?>? = if (map.containsKey(k)) Load.Ready(map[k]) else null
+    @Synchronized fun put(k: String, v: Any?) { map[k] = v }
+}
+
+/**
+ * Loads [fetch] when [keys] change. The last result is shown immediately when you come back to
+ * a screen, and it reloads quietly (keeping the content) whenever data changes anywhere in the
+ * app ([com.promoney.app.data.DataBus]): after a save, a sync or returning to the app.
+ * refresh() reloads on demand (pull-to-refresh).
+ */
+@Suppress("UNCHECKED_CAST")
 @Composable
 fun <T> rememberLoad(vararg keys: Any?, fetch: suspend () -> T): Loader<T> {
-    var state: Load<T> by remember(*keys) { mutableStateOf(Load.Loading) }
+    val id = androidx.compose.runtime.saveable.rememberSaveable { java.util.UUID.randomUUID().toString() }
+    val cacheKey = id + "|" + keys.joinToString("|")
+    var state: Load<T> by remember(*keys) { mutableStateOf((LoadCache.get(cacheKey) as Load<T>?) ?: Load.Loading) }
     var tick by remember(*keys) { mutableIntStateOf(0) }
     var refreshing by remember(*keys) { mutableStateOf(false) }
-    LaunchedEffect(tick, *keys) {
+    val version by com.promoney.app.data.DataBus.version.collectAsState()
+    LaunchedEffect(tick, version, *keys) {
         if (state !is Load.Ready) state = Load.Loading else refreshing = true
-        state = load { fetch() }
+        val next = load { fetch() }
+        // A failed background reload (e.g. offline) keeps what is on screen.
+        if (next is Load.Ready || state !is Load.Ready) state = next
+        if (next is Load.Ready) LoadCache.put(cacheKey, next.value)
         refreshing = false
     }
     return Loader(state, refreshing) { tick++ }

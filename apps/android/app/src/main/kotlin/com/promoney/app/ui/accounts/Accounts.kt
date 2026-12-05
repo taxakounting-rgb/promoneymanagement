@@ -52,6 +52,8 @@ import com.promoney.app.ui.components.repos
 import com.promoney.app.ui.shell.R
 import com.promoney.app.ui.txn.TxnRow
 import java.math.BigDecimal
+import com.promoney.app.ui.txn.statementRows
+import com.promoney.app.ui.txn.statementLine
 import java.time.LocalDate
 
 val ACCOUNT_TYPES = listOf("cash", "bank_current", "bank_savings", "digital_wallet", "credit_card", "investment", "loan", "other_asset", "other_liability")
@@ -149,7 +151,7 @@ fun AccountFormScreen(back: () -> Unit) {
     }
 }
 
-/** Statement (transactions with running balance), reconciliation, edit, archive. */
+/** Statement (bank-statement table with running balance), reconciliation, edit, archive. */
 @Composable
 fun AccountDetailScreen(id: String, back: () -> Unit, go: (String) -> Unit) {
     val r = repos()
@@ -162,8 +164,8 @@ fun AccountDetailScreen(id: String, back: () -> Unit, go: (String) -> Unit) {
     val a = accounts.firstOrNull { it.id == id }
     ScreenScaffold(a?.name ?: "Account", onBack = back, onAdd = { go(R.txnNew(accountId = id)) }, addLabel = "Add transaction") { pad ->
         if (a == null) { Box(Modifier.padding(pad)) { EmptyState("Account not found", "It may have been removed on another device.") }; return@ScreenScaffold }
-        Box(Modifier.padding(pad)) { ListBody {
-            item {
+        Box(Modifier.padding(pad)) { ListBody(spacing = 0.dp) {
+            item { Box(Modifier.padding(bottom = 12.dp)) {
                 SectionCard {
                     MoneyText(a.balance, a.currency, style = MaterialTheme.typography.headlineMedium, colorBySign = a.balance.signum() < 0)
                     KeyValue("Type", pretty(a.entity.type))
@@ -173,27 +175,22 @@ fun AccountDetailScreen(id: String, back: () -> Unit, go: (String) -> Unit) {
                     a.entity.last4?.let { KeyValue("Number", "•••• $it") }
                     a.entity.notes?.let { KeyValue("Notes", it) }
                 }
-            }
-            item {
+            } }
+            item { Box(Modifier.padding(bottom = 12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { reconcile = true }, modifier = Modifier.weight(1f)) { Text("Reconcile") }
                     OutlinedButton(onClick = { edit = true }, modifier = Modifier.weight(1f)) { Text("Edit") }
                     OutlinedButton(onClick = { r.write({ toast(if (it == null) (if (a.archived) "Restored" else "Archived") else "Failed: $it") }) { r.ledger.archiveAccount(a.id, !a.archived) } },
                         modifier = Modifier.weight(1f)) { Text(if (a.archived) "Restore" else "Archive") }
                 }
-            }
-            if (a.entity.type == "credit_card") item { PrimaryButton("Pay card bill", false, { go(R.transfer("card_payment", a.id)) }) }
-            item { Text("Statement", style = MaterialTheme.typography.titleMedium) }
+            } }
+            if (a.entity.type == "credit_card") item { Box(Modifier.padding(bottom = 12.dp)) { PrimaryButton("Pay card bill", false, { go(R.transfer("card_payment", a.id)) }) } }
+            item { Text("Statement", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 12.dp)) }
             if (txns.isEmpty()) item { EmptyState("No transactions", "Transactions on this account appear here.") }
-            // Running balance, newest first: balance after each row.
-            var running = a.balance
-            val rows = txns.map { t -> val after = running; running -= t.signedAccountAmount(); t to after }
-            items(rows, key = { it.first.id }) { (t, after) ->
-                Column {
-                    TxnRow(t, categories.firstOrNull { it.id == t.categoryId }?.name, null) { go(R.txn(t.id)) }
-                    Text("Balance after: " + com.promoney.core.money.MoneyFormat.format(after, a.currency), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 16.dp))
-                }
+            else {
+                // Bank-statement table, newest first, with the balance after each row.
+                val balances = com.promoney.core.finance.Statement.balancesAfter(txns.map { it.statementLine() }, a.balance)
+                statementRows(txns, balances, a.currency, { t -> categories.firstOrNull { it.id == t.categoryId }?.name }, { null }) { go(R.txn(it.id)) }
             }
         } }
         if (reconcile) ReconcileDialog(a, onDismiss = { reconcile = false }) { bal, date ->

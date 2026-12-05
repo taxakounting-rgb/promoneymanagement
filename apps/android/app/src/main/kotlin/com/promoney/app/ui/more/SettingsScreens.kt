@@ -95,10 +95,8 @@ fun SettingsScreen(back: () -> Unit, go: (String) -> Unit) {
     val context = LocalContext.current
     val toast = LocalToaster.current
     val toggles by r.prefs.notificationToggles.collectAsState(initial = emptyMap())
-    val theme by r.prefs.themeFlow.collectAsState(initial = "light")
-    val palette by r.prefs.paletteFlow.collectAsState(initial = com.promoney.core.theme.Palettes.DEFAULT)
+    val theme by r.prefs.themeFlow.collectAsState(initial = "dark")
     val animations by r.prefs.animationsFlow.collectAsState(initial = true)
-    val isDark = com.promoney.app.ui.theme.LocalFinanceColors.current.isDark
     val lakh by r.prefs.lakhGrouping.collectAsState(initial = false)
     val quiet by r.prefs.quietHours.collectAsState(initial = 22 to 8)
     val settings = rememberLoad { r.account.settings() to runCatching { r.ledger.currencies().map { it.code } }.getOrDefault(listOf("PKR", "USD")) }
@@ -107,10 +105,11 @@ fun SettingsScreen(back: () -> Unit, go: (String) -> Unit) {
         LoadContent(settings.state, settings.refresh, pad, settings.refreshing) { (s, codes) ->
             Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SectionCard("Appearance") {
-                    Text("Colour theme", style = MaterialTheme.typography.labelLarge)
-                    com.promoney.app.ui.components.PalettePicker(palette, isDark) { v -> r.write { r.prefs.setPalette(v) } }
-                    Text("Mode", style = MaterialTheme.typography.labelLarge)
-                    Chips(listOf("light", "dark", "system"), theme, ::pretty) { v -> r.write { r.prefs.setTheme(v); s?.let { r.account.setTheme(it, v) } } }
+                    Text("Theme: Midnight", style = MaterialTheme.typography.labelLarge)
+                    val modes = listOf("dark", "light", "system")
+                    com.promoney.app.ui.components.SegmentedControl(listOf("Dark", "Light", "System"), modes.indexOf(theme).coerceAtLeast(0)) { i ->
+                        val v = modes[i]; r.write { r.prefs.setTheme(v); s?.let { r.account.setTheme(it, v) } }
+                    }
                     com.promoney.app.ui.components.ThemePreview()
                     SwitchRow("Animations", animations, "Smooth transitions and effects. Also off when your phone's “Remove animations” is on.") { v -> r.write { r.prefs.setAnimations(v) } }
                     SwitchRow("Lakh / crore grouping", lakh, "12,50,000 instead of 1,250,000") { v -> r.write { r.prefs.setLakh(v) } }
@@ -138,7 +137,6 @@ fun SettingsScreen(back: () -> Unit, go: (String) -> Unit) {
                     }) { Text("System notification settings") }
                 }
                 SectionCard("Data") {
-                    ListRow("Sync", "Status, pending changes, sync now", { go(com.promoney.app.ui.shell.R.SYNC) })
                     ListRow("Categories", "Add your own categories and subcategories", { go(com.promoney.app.ui.shell.R.CATEGORIES) })
                 }
             }
@@ -207,28 +205,6 @@ fun PinSetupDialog(dismiss: () -> Unit, save: (String) -> Unit) {
 }
 
 @Composable
-fun ProfileScreen(back: () -> Unit) {
-    val r = repos()
-    val toast = LocalToaster.current
-    val data = rememberLoad { r.account.profile() ?: throw IllegalArgumentException("profile_not_found") }
-    ScreenScaffold("Profile", onBack = back) { pad ->
-        LoadContent(data.state, data.refresh, pad, data.refreshing) { p ->
-            var name by remember(p) { mutableStateOf(p.displayName ?: "") }
-            var country by remember(p) { mutableStateOf(p.countryCode) }
-            var tz by remember(p) { mutableStateOf(p.timezone) }
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                TextInput(name, { name = it }, "Full name", maxLength = 100)
-                TextInput(country, { country = it.uppercase().take(2) }, "Country (2-letter code)")
-                Picker("Time zone", java.time.ZoneId.getAvailableZoneIds().sorted(), tz, { it }, { tz = it })
-                KeyValue("Main currency", p.defaultCurrency)
-                KeyValue("Email verified", if (p.emailVerifiedAt != null) "Yes" else "No (optional)")
-                PrimaryButton("Save", false, { r.write({ toast(if (it == null) "Profile saved" else "Failed: $it"); data.refresh() }) { r.account.updateProfile(p, name.trim(), country, tz) } })
-            }
-        }
-    }
-}
-
-@Composable
 fun PrivacyScreen(back: () -> Unit) {
     val r = repos()
     val toast = LocalToaster.current
@@ -286,29 +262,18 @@ fun AboutScreen(back: () -> Unit) {
     }
 }
 
+/**
+ * Changes that could not be synced automatically (edited on two devices, or refused by the server).
+ * Sync itself runs in the background; this screen is reached only from the Home banner when one needs a decision.
+ */
 @Composable
 fun SyncScreen(back: () -> Unit) {
     val r = repos()
-    val toast = LocalToaster.current
-    val status by r.sync.status.collectAsState()
-    val last by r.sync.lastSyncedAt.collectAsState(initial = null)
     val entries by r.outbox.observeAll().collectAsState(initial = emptyList())
-    ScreenScaffold("Sync", onBack = back) { pad ->
+    ScreenScaffold("Review changes", onBack = back) { pad ->
         androidx.compose.foundation.layout.Box(Modifier.padding(pad)) { ListBody {
-            item {
-                SectionCard("Status") {
-                    KeyValue("State", when (val s = status) {
-                        SyncEngine.Status.Idle -> "Synced"; SyncEngine.Status.Syncing -> "Syncing…"
-                        is SyncEngine.Status.Offline -> "Offline — ${s.pending} pending"; is SyncEngine.Status.Error -> "Error (${s.code})"
-                        SyncEngine.Status.AuthRequired -> "Sign in again"
-                    })
-                    KeyValue("Last synced", last?.take(19)?.replace('T', ' ') ?: "never")
-                    KeyValue("Pending changes", "${entries.count { it.state == "PENDING" || it.state == "IN_FLIGHT" }}")
-                    PrimaryButton("Sync now", status == SyncEngine.Status.Syncing, { r.write({ toast(if (it == null) "Sync finished" else "Sync failed: $it") }) { r.sync.syncOnce() } })
-                }
-            }
             val attention = entries.filter { it.state == "PARKED" || it.state == "REJECTED" }
-            if (attention.isNotEmpty()) item { Text("Needs your attention", style = MaterialTheme.typography.titleMedium) }
+            if (attention.isEmpty()) item { Text("Everything is up to date. Nothing needs your attention.", style = MaterialTheme.typography.bodyMedium) }
             items(attention, key = { it.entryId }) { e ->
                 SectionCard(e.label) {
                     Text(when {
@@ -322,9 +287,6 @@ fun SyncScreen(back: () -> Unit) {
                     }
                 }
             }
-            val queued = entries.filter { it.state == "PENDING" || it.state == "IN_FLIGHT" }
-            if (queued.isNotEmpty()) item { Text("Waiting to sync", style = MaterialTheme.typography.titleMedium) }
-            items(queued, key = { it.entryId }) { e -> ListRow(e.label, "${pretty(e.state.lowercase())} · tries ${e.attempts} · ${ago(e.createdAt)}") }
             item { HorizontalDivider() }
             item { Text("Changes are saved on this phone first and sent when you're online. Nothing is lost if the app closes mid-sync.", style = MaterialTheme.typography.bodySmall) }
         } }

@@ -59,6 +59,8 @@ class SyncEngine @Inject constructor(
     }
 
     private val mutex = Mutex()
+    /** Rows pushed or pulled in the current cycle. */
+    private var touched = 0
     private val _status = MutableStateFlow<Status>(Status.Idle)
     val status: StateFlow<Status> = _status.asStateFlow()
     private val json = com.promoney.app.data.remote.AppJson
@@ -71,11 +73,14 @@ class SyncEngine @Inject constructor(
         _status.value = Status.Syncing
         return try {
             db.outbox().resetInFlight()   // after a crash nothing is in flight (idempotency makes resend safe)
+            touched = 0
             val pushedAll = push()
             pull()
             refreshBalances()
             db.kv().put(KvEntity(KEY_LAST_SYNC, Instant.now().toString()))
             _status.value = if (pushedAll) Status.Idle else Status.Error("retrying", db.outbox().nextAttempt())
+            // Something was pushed or pulled: server totals (net worth, budgets…) changed, so open screens reload.
+            if (touched > 0) com.promoney.app.data.DataBus.changed()
             pushedAll
         } catch (c: CancellationException) {
             throw c
@@ -103,6 +108,7 @@ class SyncEngine @Inject constructor(
                 val response = execute(e)
                 when (val state = Outbox.onResponse(response)) {
                     Outbox.State.CONFIRMED -> {
+                        touched++
                         db.outbox().delete(e.entryId)
                         if (db.outbox().openFor(e.recordId) == 0) db.ledger().confirm(e.recordId)
                     }
@@ -190,6 +196,7 @@ class SyncEngine @Inject constructor(
                 db.kv().put(KvEntity(key, next.toString()))   // cursor moves only with its data (invariant 5)
             }
             cursor = next
+            touched += changes.size
             if (page["has_more"]?.jsonPrimitive?.boolean != true) break
         }
     }

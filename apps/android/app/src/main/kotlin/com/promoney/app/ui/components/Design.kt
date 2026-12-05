@@ -60,7 +60,7 @@ import com.promoney.app.ui.theme.tint
 fun Modifier.cardSurface(radius: Dp = 20.dp, color: Color? = null): Modifier = composed {
     val fc = LocalFinanceColors.current
     val shape = RoundedCornerShape(radius)
-    this.then(if (fc.isDark) Modifier else Modifier.shadow(10.dp, shape, ambientColor = Color(0x141A56DB), spotColor = Color(0x1F1A56DB)))
+    this.then(if (fc.isDark) Modifier else Modifier.shadow(10.dp, shape, ambientColor = Color(0x144F46E5), spotColor = Color(0x1F4F46E5)))
         .clip(shape)
         .background(color ?: MaterialTheme.colorScheme.surface)
 }

@@ -13,7 +13,7 @@ import javax.inject.Singleton
 
 @Database(
     entities = [AccountEntity::class, CategoryEntity::class, TxnEntity::class, OutboxEntity::class, KvEntity::class, LocalNotificationEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -21,6 +21,18 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun outbox(): OutboxDao
     abstract fun kv(): KvDao
     abstract fun notifications(): NotificationDao
+}
+
+/**
+ * v2: transactions.createdAt orders rows entered on the same day. The sync cursor is reset so the
+ * next sync re-reads every row once and fills createdAt for rows cached before this version
+ * (pending local edits are never overwritten by a pull).
+ */
+val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE transactions ADD COLUMN createdAt TEXT")
+        db.execSQL("DELETE FROM kv WHERE `key` LIKE 'cursor:%'")
+    }
 }
 
 @Module
@@ -32,7 +44,7 @@ object DatabaseModule {
      */
     @Provides @Singleton
     fun db(@ApplicationContext c: Context): AppDatabase =
-        Room.databaseBuilder(c, AppDatabase::class.java, "promoney.db").build()
+        Room.databaseBuilder(c, AppDatabase::class.java, "promoney.db").addMigrations(MIGRATION_1_2).build()
 
     @Provides fun ledger(db: AppDatabase) = db.ledger()
     @Provides fun outbox(db: AppDatabase) = db.outbox()

@@ -2,7 +2,6 @@ package com.promoney.app.data.repo
 
 import com.promoney.app.data.remote.CashFlowDto
 import com.promoney.app.data.remote.DeviceDto
-import com.promoney.app.data.remote.DocumentDto
 import com.promoney.app.data.remote.ExportRequestDto
 import com.promoney.app.data.remote.HouseholdDto
 import com.promoney.app.data.remote.HouseholdMemberDto
@@ -24,18 +23,23 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.time.Duration.Companion.hours
 
-/** Profile, settings, reports RPCs, security, family sharing, document vault, notifications, privacy. */
+/** Profile, settings, reports RPCs, security, family sharing, receipts, notifications, privacy. */
 @Singleton
 class AccountRepository @Inject constructor(
     private val remote: Remote,
     @dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context,
+    private val prefs: com.promoney.app.data.Prefs,
 ) {
     // ------------------------------------------------------------------ profile & settings
-    suspend fun profile(): ProfileDto? = remote.userId?.let { remote.one<ProfileDto>("profiles", it) }
+    suspend fun profile(): ProfileDto? = remote.userId?.let { remote.one<ProfileDto>("profiles", it) }?.also { prefs.setProfileName(it.displayName) }
+    /** The user's name as last seen (works offline and while the profile is loading). */
+    val profileName: kotlinx.coroutines.flow.Flow<String?> get() = prefs.profileNameFlow
     val email: String? get() = remote.userEmail
     suspend fun settings(): SettingsDto? = remote.list<SettingsDto>("user_settings").firstOrNull()
-    suspend fun updateProfile(p: ProfileDto, name: String, country: String, timezone: String) =
+    suspend fun updateProfile(p: ProfileDto, name: String, country: String, timezone: String) {
         remote.update("profiles", p.id, p.version, row("display_name" to name, "country_code" to country, "timezone" to timezone))
+        prefs.setProfileName(name)
+    }
     suspend fun setReportingCurrency(s: SettingsDto, code: String) = remote.update("user_settings", s.id, s.version, row("reporting_currency" to code))
     suspend fun setTheme(s: SettingsDto, theme: String) = remote.update("user_settings", s.id, s.version, row("theme" to theme))
     suspend fun setAiOptIn(s: SettingsDto, on: Boolean) = remote.update("user_settings", s.id, s.version, row("ai_insights_opt_in" to on))
@@ -87,24 +91,6 @@ class AccountRepository @Inject constructor(
         remote.insert("shared_expenses", row("id" to Remote.newId(), "household_id" to householdId, "paid_by" to remote.userId, "description" to description,
             "amount" to amount, "currency_code" to currency, "expense_date" to date.toString(), "split_method" to splitMethod))
     }
-
-    // ------------------------------------------------------------------ document vault (private bucket, signed URLs 1 h)
-    suspend fun documents() = remote.list<DocumentDto>("documents", orderBy = "created_at", ascending = false)
-
-    suspend fun uploadDocument(title: String, type: String, mime: String, bytes: ByteArray, expiresOn: LocalDate?, notes: String?, bucket: String = "documents"): String {
-        val uid = remote.userId ?: throw IllegalArgumentException("not_authenticated")
-        val id = Remote.newId()
-        val ext = when (mime) { "application/pdf" -> "pdf"; "image/png" -> "png"; "image/webp" -> "webp"; else -> "jpg" }
-        val path = "$uid/$id.$ext"   // storage policies only allow the user's own folder
-        remote.client.storage.from(bucket).upload(path, bytes) { upsert = false }
-        val sha = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-        remote.insert("documents", row("id" to id, "title" to title, "doc_type" to type, "storage_bucket" to bucket, "storage_path" to path,
-            "mime_type" to mime, "size_bytes" to bytes.size, "sha256" to sha, "expires_on" to expiresOn?.toString(), "notes" to notes))
-        return id
-    }
-
-    suspend fun documentUrl(d: DocumentDto): String = remote.client.storage.from(d.storageBucket).createSignedUrl(d.storagePath, 1.hours)
-    suspend fun deleteDocument(d: DocumentDto) = remote.softDelete("documents", d.id, d.version)
 
     private val pendingDir get() = java.io.File(context.filesDir, "pending_receipts").apply { mkdirs() }
 

@@ -7,7 +7,7 @@ import java.math.BigDecimal
 
 fun TransactionDto.toEntity(pending: Boolean = false) = TxnEntity(
     id, accountId, kind, status, amount.toPlainString(), currencyCode, (accountAmount ?: amount).toPlainString(), txnDate,
-    description, notes, categoryId, paymentMethod, transferId, refundOfId, debtId, source, reconciledAt, version, pending,
+    description, notes, categoryId, paymentMethod, transferId, refundOfId, debtId, source, reconciledAt, version, pending, createdAt,
 )
 
 fun AccountDto.toEntity(serverBalance: String) = AccountEntity(

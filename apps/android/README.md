@@ -11,7 +11,7 @@ The full ProMoney app for Android: native Compose screens (no WebViews), offline
 | Accounts | List (assets/liabilities, archived) · Add (cash, bank, wallet, card, loan…) · Detail with statement and running balance · Reconcile · Edit · Archive · Categories |
 | Plan | Budgets (weekly/monthly/annual/custom, category limits, rollover, templates, 50/80/100% levels, archive/unarchive) · Credit cards + statements · EMI plans (convert purchase, schedule, settle early) · Debts & loans (borrowed/lent, schedule, payments interest-first, charges) · Payoff planner (Snowball vs Avalanche, Estimate) · Savings goals (archive/restore) · Emergency fund · Bills (pause, archive/restore) · Subscriptions (price history, cancel/reactivate) · Recurring (post now, skip, pause, cancel) · Financial calendar (month + week) |
 | Stats | Income/Expenses × Weekly/Monthly/Yearly line chart from the local ledger, totals, matching transactions |
-| More | Reports (12 reports, charts + tables) · Export PDF / XLSX / CSV · Smart insights (health-score breakdown, unusual spending, trends, cash-flow warning, budget suggestion) · Family sharing (household, email invites, roles, shared expenses) · Document vault (private, 1 h links) · Scan receipt (ML Kit on-device OCR → review → form, never auto-saved) · Notifications · Settings (8 colour themes × dark/light, animations, tags) · Security (PIN, biometrics, devices, sessions) · Profile · Data & privacy (export, delete with 30-day window) · Sync status · About |
+| More | Reports (12 reports, charts + tables) · Export PDF / XLSX / CSV · Smart insights (health-score breakdown, unusual spending, trends, cash-flow warning, budget suggestion) · Family sharing (household, email invites, roles, shared expenses) · Scan receipt (ML Kit on-device OCR → review → form, never auto-saved) · Notifications · Settings (Midnight theme: dark / light / system, animations, tags) · Security (PIN, biometrics, devices, sessions) · Profile · Data & privacy (export, delete with 30-day window) · About |
 
 ## Look and feel
 * **Design:**
@@ -19,7 +19,10 @@ The full ProMoney app for Android: native Compose screens (no WebViews), offline
   * Bottom bar: Home · Stats · + · Plan · More.
   * 44 dp icon tiles, a press-scale effect, and 220 ms fade/slide screen transitions.
   * Shared pieces live in `ui/components/Design.kt` and `ui/shell/BottomBar.kt`.
-* **Themes:** 9 palettes (`core/theme/Palettes.kt`; ProMoney Blue is the default), each in dark and light; every text and money colour is tested for WCAG AA contrast (`PalettesTest`). Colour changes animate.
+* **Theme:** Midnight only (`core/theme/Palettes.kt`), in dark (default), light or system mode; every text and money colour is tested for WCAG AA contrast (`PalettesTest`).
+* **Splash:** `ui/lock/Splash.kt` replays the supplied HTML splash animation (WebP layers in `res/drawable-nodpi`).
+* **Auto-refresh:** `data/DataBus.kt` bumps after saves and data-changing syncs; `rememberLoad` reloads on it, so no screen needs a manual refresh. Background sync runs every 60 s in the foreground; conflicts surface on Home.
+* **Statement order:** Room v2 adds `transactions.createdAt`; rows sort by date, entry time, id (`core` `Statement`).
 * **Motion:** screen transitions, card enter, amount count-up, progress fill and list re-ordering. It turns off with the in-app switch or the system "Remove animations" setting.
 * **Logo:** an adaptive icon (`res/drawable/ic_launcher_*`, including a monochrome layer for themed icons) and the `logo_mark` drawable used by the animated `LogoMark`. The source SVG is `shared/design-assets/logo.svg`.
 * **Font:** Plus Jakarta Sans (amounts use tabular figures), bundled in `res/font` (SIL OFL 1.1, texts in `assets/licenses`).

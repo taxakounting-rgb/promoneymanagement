@@ -49,6 +49,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -93,7 +94,6 @@ import com.promoney.app.ui.more.ProfileScreen
 import com.promoney.app.ui.more.SecurityScreen
 import com.promoney.app.ui.more.SettingsScreen
 import com.promoney.app.ui.more.SyncScreen
-import com.promoney.app.ui.more.VaultScreen
 import com.promoney.app.ui.ocr.ScanScreen
 import com.promoney.app.ui.onboarding.OnboardingScreen
 import com.promoney.app.ui.plan.BillDetailScreen
@@ -194,7 +194,7 @@ class StartViewModel @Inject constructor(
 @Composable
 fun ProMoneyRoot() {
     val start: StartViewModel = hiltViewModel()
-    val theme by start.prefs.themeFlow.collectAsState(initial = "light")
+    val theme by start.prefs.themeFlow.collectAsState(initial = "dark")
     val palette by start.prefs.paletteFlow.collectAsState(initial = com.promoney.core.theme.Palettes.DEFAULT)
     val animationsOn by start.prefs.animationsFlow.collectAsState(initial = true)
     val context = LocalContext.current
@@ -202,7 +202,7 @@ fun ProMoneyRoot() {
     val systemMotion = remember {
         android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
     }
-    val dark = when (theme) { "dark" -> true; "system" -> isSystemInDarkTheme(); else -> false }
+    val dark = when (theme) { "light" -> false; "system" -> isSystemInDarkTheme(); else -> true }
     // Status/navigation bar icons follow the app theme, not the system theme.
     val view = androidx.compose.ui.platform.LocalView.current
     androidx.compose.runtime.SideEffect {
@@ -213,9 +213,17 @@ fun ProMoneyRoot() {
         }
     }
     val forced by start.requiredUpdate.collectAsState()
+    // The animated launch splash plays once per app start, over the app while it loads underneath.
+    var splashDone by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     ProMoneyTheme(darkTheme = dark, paletteId = palette, motion = animationsOn && systemMotion) {
-        val f = forced
-        if (f != null) com.promoney.app.ui.lock.UpdateRequiredScreen(f) else ProMoneyNavHost(start = start)
+        Box(Modifier.fillMaxSize()) {
+            val f = forced
+            if (f != null) com.promoney.app.ui.lock.UpdateRequiredScreen(f) else ProMoneyNavHost(start = start)
+            androidx.compose.animation.AnimatedVisibility(!splashDone, enter = androidx.compose.animation.EnterTransition.None,
+                exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(320))) {
+                com.promoney.app.ui.lock.BrandSplash(dark, animationsOn && systemMotion) { splashDone = true }
+            }
+        }
     }
 }
 
@@ -240,9 +248,15 @@ fun ProMoneyNavHost(nav: NavHostController = rememberNavController(), start: Sta
         val obs = LifecycleEventObserver { _, e ->
             if (e == Lifecycle.Event.ON_STOP) backgroundedAt = System.currentTimeMillis()
             if (e == Lifecycle.Event.ON_START && backgroundedAt > 0 && System.currentTimeMillis() - backgroundedAt > 60_000) locked = true
-            if (e == Lifecycle.Event.ON_START) SyncWorker.requestNow(context)
+            if (e == Lifecycle.Event.ON_START) { SyncWorker.requestNow(context); com.promoney.app.data.DataBus.changed() }
         }
         lifecycle.addObserver(obs); onDispose { lifecycle.removeObserver(obs) }
+    }
+    // While the app is open, pick up changes made elsewhere (web, another phone) every minute, no manual refresh.
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) { kotlinx.coroutines.delay(60_000); SyncWorker.requestNow(context) }
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -338,7 +352,7 @@ fun ProMoneyNavHost(nav: NavHostController = rememberNavController(), start: Sta
 
                     composable(R.BUDGETS) { BudgetsScreen(::back, ::go) }
                     composable(R.BUDGET_NEW) { BudgetFormScreen(::back) }
-                    composable("budget/{id}", deepLinks = listOf(navDeepLink { uriPattern = "promoney://budgets/{id}" })) { e -> BudgetDetailScreen(e.arguments!!.getString("id")!!, ::back) }
+                    composable("budget/{id}", deepLinks = listOf(navDeepLink { uriPattern = "promoney://budgets/{id}" })) { e -> BudgetDetailScreen(e.arguments!!.getString("id")!!, ::back, ::go) }
 
                     composable(R.CARDS) { CardsScreen(::back, ::go) }
                     composable("card/{id}", deepLinks = listOf(navDeepLink { uriPattern = "promoney://cards/{id}" })) { e -> CardDetailScreen(e.arguments!!.getString("id")!!, ::back, ::go) }
@@ -371,11 +385,10 @@ fun ProMoneyNavHost(nav: NavHostController = rememberNavController(), start: Sta
                     composable(R.EXPORT) { ExportScreen(::back) }
                     composable(R.FAMILY) { FamilyScreen(::back) }
                     composable(R.INSIGHTS, deepLinks = listOf(navDeepLink { uriPattern = "promoney://insights" })) { InsightsScreen(::back) }
-                    composable(R.VAULT) { VaultScreen(::back) }
                     composable(R.NOTIFICATIONS, deepLinks = listOf(navDeepLink { uriPattern = "promoney://notifications" })) { NotificationsScreen(::back, ::go) }
                     composable(R.SETTINGS) { SettingsScreen(::back, ::go) }
                     composable(R.SECURITY, deepLinks = listOf(navDeepLink { uriPattern = "promoney://security" })) { SecurityScreen(::back, ::signedOut) }
-                    composable(R.PROFILE) { ProfileScreen(::back) }
+                    composable(R.PROFILE) { ProfileScreen(::back, ::go, ::signedOut) }
                     composable(R.PRIVACY) { PrivacyScreen(::back) }
                     composable(R.ABOUT) { AboutScreen(::back) }
                     composable(R.DASHBOARD_LAYOUT) { com.promoney.app.ui.home.DashboardLayoutScreen(::back) }

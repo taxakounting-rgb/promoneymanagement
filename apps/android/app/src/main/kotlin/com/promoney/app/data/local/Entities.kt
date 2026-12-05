@@ -60,6 +60,8 @@ data class TxnEntity(
     val version: Int,
     /** True until the server confirms this write (shown as "Pending sync"). */
     val pending: Boolean,
+    /** When the row was entered (server created_at, or the device clock for a new local row). Orders rows within a day. */
+    val createdAt: String? = null,
 )
 
 @Entity(tableName = "outbox", indices = [Index("state"), Index("recordId")])

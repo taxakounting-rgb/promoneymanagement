@@ -55,7 +55,6 @@ import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FamilyRestroom
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
@@ -67,12 +66,13 @@ import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Subscriptions
-import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.TrendingDown
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
@@ -173,13 +173,15 @@ fun PlanHub(go: (String) -> Unit) = Hub("Plan", { PlanHero(go) }, listOf(
 private fun ProfileCard(go: (String) -> Unit) {
     val r = repos()
     val profile = rememberLoad { r.account.profile() }
-    val name = (profile.state as? Load.Ready)?.value?.displayName
+    val cachedName by r.account.profileName.collectAsState(initial = null)
+    // Never show a placeholder instead of the name: use the last known name while loading or offline.
+    val name = (profile.state as? Load.Ready)?.value?.displayName?.takeIf { it.isNotBlank() } ?: cachedName
     EnterAnimated {
         Row(Modifier.fillMaxWidth().cardSurface().pressable(label = "Open profile") { go(R.PROFILE) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Avatar(name, 56.dp)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(name ?: "Your profile", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                Text(name ?: "", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
                 Text(r.account.email ?: "Tap to edit your name and country", style = MaterialTheme.typography.bodySmall, color = LocalFinanceColors.current.muted)
             }
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = LocalFinanceColors.current.muted)
@@ -190,7 +192,7 @@ private fun ProfileCard(go: (String) -> Unit) {
 @Composable
 fun MoreHub(go: (String) -> Unit) = Hub("More", { ProfileCard(go) }, listOf(
     "Money" to listOf(
-        Entry("Accounts", "Cash, bank, wallets, foreign currency", Icons.Filled.AccountBalance, R.ACCOUNTS) { blue(it) },
+        Entry("Accounts", "Bank, cash and wallet balances", Icons.Filled.AccountBalance, R.ACCOUNTS) { blue(it) },
         Entry("Transactions", "Every transaction, search and filters", Icons.AutoMirrored.Filled.List, R.TXNS) { violet(it) },
         Entry("Categories", "Income and expense categories", Icons.Filled.Category, R.CATEGORIES) { amber(it) },
         Entry("Reports", "Income, expenses, cash flow, net worth", Icons.AutoMirrored.Filled.ShowChart, R.REPORTS) { green(it) },
@@ -199,11 +201,9 @@ fun MoreHub(go: (String) -> Unit) = Hub("More", { ProfileCard(go) }, listOf(
     ),
     "Together" to listOf(
         Entry("Family Sharing", "Household, members, shared expenses", Icons.Filled.FamilyRestroom, R.FAMILY) { violet(it) },
-        Entry("Document Vault", "IDs, tax, insurance, warranties", Icons.Filled.Folder, R.VAULT) { amber(it) },
     ),
     "App" to listOf(
         Entry("Notifications", "Reminders and alerts", Icons.Filled.Notifications, R.NOTIFICATIONS) { red(it) },
-        Entry("Sync", "Status, pending changes, sync now", Icons.Filled.Sync, R.SYNC) { green(it) },
         Entry("Settings", "Theme, currency, notifications, tags", Icons.Filled.Settings, R.SETTINGS) { blue(it) },
         Entry("Security", "PIN, biometrics, devices", Icons.Filled.Lock, R.SECURITY) { violet(it) },
         Entry("Data & Privacy", "Export your data, delete account", Icons.Filled.Description, R.PRIVACY) { amber(it) },

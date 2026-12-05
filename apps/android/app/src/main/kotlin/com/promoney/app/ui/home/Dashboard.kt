@@ -70,20 +70,6 @@ import java.math.BigDecimal
 import java.time.LocalDate
 
 @Composable
-fun SyncChip(go: (String) -> Unit) {
-    val r = repos()
-    val status by r.sync.status.collectAsState()
-    val (icon, label) = when (val s = status) {
-        SyncEngine.Status.Idle -> Icons.Filled.CloudDone to "Synced"
-        SyncEngine.Status.Syncing -> Icons.Filled.Sync to "Syncing…"
-        is SyncEngine.Status.Offline -> Icons.Filled.CloudOff to "Offline"
-        is SyncEngine.Status.Error -> Icons.Filled.ErrorOutline to "Sync error"
-        SyncEngine.Status.AuthRequired -> Icons.Filled.ErrorOutline to "Sign in"
-    }
-    AssistChip(onClick = { go(R.SYNC) }, label = { Text(label) }, leadingIcon = { Icon(icon, null) })
-}
-
-@Composable
 fun DashboardScreen(go: (String) -> Unit) {
     val r = repos()
     val fc = LocalFinanceColors.current
@@ -119,13 +105,22 @@ fun DashboardScreen(go: (String) -> Unit) {
         )
     }
     val p = (profile.state as? Load.Ready)?.value?.first
+    val cachedName by r.account.profileName.collectAsState(initial = null)
+    val outbox by r.outbox.observeAll().collectAsState(initial = emptyList())
+    val conflicts = outbox.count { it.state == "PARKED" || it.state == "REJECTED" }
 
     androidx.compose.material3.Scaffold(containerColor = MaterialTheme.colorScheme.background) { pad ->
         LoadContent(if (accounts == null) Load.Loading else Load.Ready(accounts!!), onRetry = { extras.refresh(); profile.refresh() }, padding = pad, refreshing = extras.refreshing) { accts ->
             androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                item(key = "header") { HomeHeader(p?.displayName, unread, go) }
+                item(key = "header") { HomeHeader(p?.displayName?.takeIf { it.isNotBlank() } ?: cachedName, unread, go) }
+                if (conflicts > 0) item(key = "conflicts") {
+                    SectionCard {
+                        Text(if (conflicts == 1) "1 change needs your decision (edited on two devices)." else "$conflicts changes need your decision (edited on two devices).")
+                        TextButton(onClick = { go(R.SYNC) }) { Text("Review") }
+                    }
+                }
                 if (p != null && p.emailVerifiedAt == null && !verifyDismissed) item(key = "verify") {
                     SectionCard {
                         Text(if (verifySent) "Check your inbox for a link from ProMoney." else "Verify your email to make account recovery easier. This is optional.")
@@ -198,7 +193,7 @@ fun DashboardScreen(go: (String) -> Unit) {
     }
 }
 
-/** Avatar with initials, "Hello, <first name> / Welcome Back", sync status and the bell (red dot when unread). */
+/** Avatar with initials, "Hello, <first name> / Welcome Back" and the bell (red dot when unread). Sync runs silently in the background. */
 @Composable
 private fun HomeHeader(name: String?, unread: Int, go: (String) -> Unit) {
     val fc = LocalFinanceColors.current
@@ -211,7 +206,6 @@ private fun HomeHeader(name: String?, unread: Int, go: (String) -> Unit) {
             Text("Hello, ${name?.trim()?.substringBefore(' ')?.ifBlank { null } ?: "there"}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
             Text("Welcome Back", style = MaterialTheme.typography.bodySmall, color = fc.muted)
         }
-        SyncDot(go)
         androidx.compose.foundation.layout.Box(Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surface)
             .pressable(label = if (unread > 0) "Notifications, $unread unread" else "Notifications") { go(R.NOTIFICATIONS) }, contentAlignment = Alignment.Center) {
             Icon(Icons.Filled.NotificationsNone, null, tint = MaterialTheme.colorScheme.onSurface)
@@ -219,22 +213,6 @@ private fun HomeHeader(name: String?, unread: Int, go: (String) -> Unit) {
                 .clip(androidx.compose.foundation.shape.CircleShape).background(androidx.compose.ui.graphics.Color(0xFFE03131)))
         }
     }
-}
-
-/** Small sync indicator next to the bell (tap for the Sync screen). */
-@Composable
-private fun SyncDot(go: (String) -> Unit) {
-    val r = repos()
-    val status by r.sync.status.collectAsState()
-    val fc = LocalFinanceColors.current
-    val (icon, label, color) = when (status) {
-        SyncEngine.Status.Idle -> Triple(Icons.Filled.CloudDone, "Synced", fc.income)
-        SyncEngine.Status.Syncing -> Triple(Icons.Filled.Sync, "Syncing", MaterialTheme.colorScheme.primary)
-        is SyncEngine.Status.Offline -> Triple(Icons.Filled.CloudOff, "Offline", fc.warning)
-        is SyncEngine.Status.Error -> Triple(Icons.Filled.ErrorOutline, "Sync error", fc.expense)
-        SyncEngine.Status.AuthRequired -> Triple(Icons.Filled.ErrorOutline, "Sign in needed", fc.expense)
-    }
-    IconButton(onClick = { go(R.SYNC) }) { Icon(icon, label, tint = color) }
 }
 
 /** Hero card: deep navy gradient, balance (net worth), brand row, and Income | Expenses | Budget strip. */
@@ -246,7 +224,7 @@ internal fun BalanceHero(accts: List<AccountUi>, currency: String, ex: Extras?, 
     val balance = nw?.netWorth ?: accts.filter { it.currency == currency && it.entity.includeInNetWorth && !it.archived }.fold(BigDecimal.ZERO) { s, a -> s + a.balance }
     com.promoney.app.ui.components.EnterAnimated {
         Column(Modifier.fillMaxWidth()
-            .shadow(18.dp, RoundedCornerShape(24.dp), ambientColor = androidx.compose.ui.graphics.Color(0x551A56DB), spotColor = androidx.compose.ui.graphics.Color(0x661A56DB))
+            .shadow(18.dp, RoundedCornerShape(24.dp), ambientColor = androidx.compose.ui.graphics.Color(0x554F46E5), spotColor = androidx.compose.ui.graphics.Color(0x664F46E5))
             .clip(RoundedCornerShape(24.dp))
             .background(androidx.compose.ui.graphics.Brush.linearGradient(com.promoney.app.ui.theme.HeroGradient))
             .pressable(label = "Open accounts", onClick = open)

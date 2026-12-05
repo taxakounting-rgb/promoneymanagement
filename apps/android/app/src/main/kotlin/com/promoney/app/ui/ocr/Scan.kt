@@ -81,11 +81,15 @@ fun ScanScreen(back: () -> Unit, continueToForm: (String) -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
 
     fun process(b: Bitmap) {
-        bitmap = b; busy = true; error = null
+        bitmap = b; busy = true; error = null; result = null
         scope.launch {
+            val started = System.currentTimeMillis()
             try {
                 file = saveCompressed(context, b)
-                result = ReceiptParser.parse(recognize(b), LocalDate.now())
+                val parsed = ReceiptParser.parse(recognize(b), LocalDate.now())
+                // Let the scan animation play at least one full sweep so the result does not just flash in.
+                kotlinx.coroutines.delay((1800 - (System.currentTimeMillis() - started)).coerceAtLeast(0))
+                result = parsed
             } catch (t: Throwable) { error = "generic" } finally { busy = false }
         }
     }
@@ -98,11 +102,18 @@ fun ScanScreen(back: () -> Unit, continueToForm: (String) -> Unit) {
                 PrimaryButton("Take photo", busy, { camera.launch(null) }, Modifier.weight(1f))
                 OutlinedButton(onClick = { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("From gallery") }
             }
-            Text("Text is read on your phone. You review every field before anything is saved.", style = MaterialTheme.typography.bodySmall)
-            bitmap?.let { Image(it.asImageBitmap(), "Receipt photo", Modifier.fillMaxWidth().heightIn(max = 260.dp), contentScale = ContentScale.Fit) }
-            if (busy) Text("Reading receipt…")
+            val img = remember(bitmap) { bitmap?.asImageBitmap() }
+            if (img == null) ScanIdleHero()
+            else ScannerFrame(img, scanning = busy, done = !busy && result != null)
+            androidx.compose.animation.AnimatedVisibility(busy, enter = androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.fadeOut()) { ScanningStatus() }
+            Text("Text is read on your phone. You review every field before anything is saved.", style = MaterialTheme.typography.bodySmall,
+                color = LocalFinanceColors.current.muted)
             ErrorMessage(error)
-            result?.let { r -> Review(r, file) { json -> continueToForm(json) } }
+            androidx.compose.animation.AnimatedVisibility(result != null && !busy,
+                enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(300, delayMillis = 350)) +
+                    androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(300, delayMillis = 350)) { it / 8 }) {
+                result?.let { r -> Review(r, file) { json -> continueToForm(json) } }
+            }
         }
     }
 }

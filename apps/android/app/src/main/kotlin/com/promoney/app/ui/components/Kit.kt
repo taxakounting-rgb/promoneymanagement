@@ -261,9 +261,9 @@ fun CollapsibleHeader(title: String, count: Int, expanded: Boolean, onToggle: ()
 }
 
 @Composable
-fun ListBody(content: LazyListScope.() -> Unit) {
+fun ListBody(spacing: androidx.compose.ui.unit.Dp = 12.dp, content: LazyListScope.() -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+        verticalArrangement = Arrangement.spacedBy(spacing), content = content)
 }
 
 @Composable

@@ -36,10 +36,12 @@ class PlanningRepository @Inject constructor(private val remote: Remote, private
     suspend fun budgetCategories(budgetId: String) = remote.list<BudgetCategoryDto>("budget_categories") { eq("budget_id", budgetId) }
 
     suspend fun createBudget(name: String, period: String, start: LocalDate, end: LocalDate?, currency: String, total: BigDecimal?,
-                             rollover: Boolean, categoryLimits: Map<String, BigDecimal>, template: Boolean = false): String {
+                             rollover: Boolean, categoryLimits: Map<String, BigDecimal>, template: Boolean = false,
+                             thresholds: List<Int> = listOf(50, 80, 100)): String {
         val id = Remote.newId()
         remote.insert("budgets", row("id" to id, "name" to name, "period" to period, "start_date" to start.toString(),
-            "end_date" to end?.toString(), "currency_code" to currency, "total_limit" to total, "rollover_enabled" to rollover, "is_template" to template))
+            "end_date" to end?.toString(), "currency_code" to currency, "total_limit" to total, "rollover_enabled" to rollover, "is_template" to template,
+            "alert_thresholds" to thresholds.sorted()))
         categoryLimits.forEach { (cat, limit) ->
             remote.insert("budget_categories", row("id" to Remote.newId(), "budget_id" to id, "category_id" to cat, "limit_amount" to limit))
         }
@@ -57,27 +59,63 @@ class PlanningRepository @Inject constructor(private val remote: Remote, private
     suspend fun unarchiveBudget(b: BudgetDto) = remote.update("budgets", b.id, b.version, row("status" to "active"))
     suspend fun deleteBudget(b: BudgetDto) = remote.softDelete("budgets", b.id, b.version)
 
-    data class BudgetLine(val categoryId: String?, val name: String, val status: Budgets.Status)
-    data class BudgetView(val budget: BudgetDto, val period: Pair<LocalDate, LocalDate>, val total: Budgets.Status?, val lines: List<BudgetLine>)
+    /** Edit a budget's name, overall limit, rollover and alert levels (period and currency stay fixed so history stays comparable). */
+    suspend fun updateBudget(b: BudgetDto, name: String, total: BigDecimal?, rollover: Boolean, thresholds: List<Int>) =
+        remote.update("budgets", b.id, b.version, row("name" to name, "total_limit" to total, "rollover_enabled" to rollover,
+            "alert_thresholds" to thresholds.sorted()))
+
+    data class BudgetLine(val categoryId: String?, val name: String, val status: Budgets.Status, val carried: BigDecimal = BigDecimal.ZERO)
+    data class BudgetView(
+        val budget: BudgetDto, val period: Pair<LocalDate, LocalDate>, val total: Budgets.Status?, val lines: List<BudgetLine>,
+        val carried: BigDecimal = BigDecimal.ZERO,
+        /** Expenses and refunds in the period that count toward this budget, newest first. */
+        val transactions: List<TxnEntity> = emptyList(),
+        val daysLeft: Long = 0,
+    ) {
+        /** The figure that matters most: the overall limit, or the sum of the category limits when there is none. */
+        val headline: Budgets.Status? get() = total ?: lines.takeIf { it.isNotEmpty() }?.let { ls ->
+            Budgets.status(ls.fold(BigDecimal.ZERO) { a, l -> a + l.status.limit }, ls.fold(BigDecimal.ZERO) { a, l -> a + l.status.spent }, budget.alertThresholds)
+        }
+    }
 
     /**
      * Spent = expenses − refunds in the period, in the budget currency, for the category
      * and its subcategories (calc-spec §5). Transfers never count. Computed from the local ledger.
+     * [offset] moves to earlier (negative) or later periods. With rollover on, the unspent part of the
+     * previous period (never an overspend) is added to each limit.
      */
-    suspend fun budgetView(b: BudgetDto, today: LocalDate = LocalDate.now()): BudgetView {
-        val period = Budgets.currentPeriod(Budgets.Period.valueOf(b.period.uppercase()), LocalDate.parse(b.startDate), today, b.endDate?.let(LocalDate::parse))
-        val txns = ledger.transactionsBetween(period.first, period.second).filter { it.currencyCode == b.currencyCode }
+    suspend fun budgetView(b: BudgetDto, today: LocalDate = LocalDate.now(), offset: Long = 0): BudgetView {
+        val kind = Budgets.Period.valueOf(b.period.uppercase())
+        val start = LocalDate.parse(b.startDate); val end = b.endDate?.let(LocalDate::parse)
+        val ref = Budgets.shift(kind, today, offset)
+        val period = Budgets.currentPeriod(kind, start, ref, end)
         val cats = ledger.categoriesNow()
-        fun spent(filter: (TxnEntity) -> Boolean) = txns.filter(filter).fold(BigDecimal.ZERO) { s, t ->
-            when (t.kind) { "expense" -> s + BigDecimal(t.amount); "refund" -> s - BigDecimal(t.amount); else -> s }
+        val bcs = budgetCategories(b.id)
+        val trees = bcs.associate { it.categoryId to subtree(it.categoryId, cats) }
+
+        suspend fun spentIn(p: Pair<LocalDate, LocalDate>): Pair<List<TxnEntity>, (Set<String>?) -> BigDecimal> {
+            val txns = ledger.transactionsBetween(p.first, p.second).filter { it.currencyCode == b.currencyCode && (it.kind == "expense" || it.kind == "refund") }
+            return txns to { ids -> txns.filter { ids == null || it.categoryId in ids }.fold(BigDecimal.ZERO) { s, t ->
+                if (t.kind == "expense") s + BigDecimal(t.amount) else s - BigDecimal(t.amount) } }
         }
-        val lines = budgetCategories(b.id).map { bc ->
-            val ids = subtree(bc.categoryId, cats)
+
+        val (txns, spent) = spentIn(period)
+        // Rollover looks back one period, and only if that period belongs to the budget (not before it started).
+        val prev = if (b.rolloverEnabled && kind != Budgets.Period.CUSTOM)
+            Budgets.currentPeriod(kind, start, Budgets.shift(kind, ref, -1), end).takeIf { !it.second.isBefore(start) }?.let { spentIn(it).second } else null
+        fun carried(limit: BigDecimal, ids: Set<String>?) = prev?.let { Budgets.carryOver(Budgets.status(limit, it(ids), b.alertThresholds)) } ?: BigDecimal.ZERO
+
+        val lines = bcs.map { bc ->
+            val ids = trees.getValue(bc.categoryId); val c = carried(bc.limitAmount, ids)
             BudgetLine(bc.categoryId, cats.firstOrNull { it.id == bc.categoryId }?.name ?: "Category",
-                Budgets.status(bc.limitAmount, spent { it.categoryId in ids }, b.alertThresholds))
+                Budgets.status(bc.limitAmount + c, spent(ids), b.alertThresholds), c)
         }
-        val total = b.totalLimit?.let { Budgets.status(it, spent { true }, b.alertThresholds) }
-        return BudgetView(b, period, total, lines)
+        val totalCarry = b.totalLimit?.let { carried(it, null) } ?: BigDecimal.ZERO
+        val total = b.totalLimit?.let { Budgets.status(it + totalCarry, spent(null), b.alertThresholds) }
+        val tracked = if (b.totalLimit != null) null else trees.values.flatten().toSet()
+        val counted = txns.filter { tracked == null || it.categoryId in tracked }
+            .sortedWith(compareByDescending<TxnEntity> { it.txnDate }.thenByDescending { it.createdAt ?: "" }.thenByDescending { it.id })
+        return BudgetView(b, period, total, lines, totalCarry, counted, Budgets.daysLeft(period, today))
     }
 
     private fun subtree(root: String, cats: List<CategoryEntity>): Set<String> {

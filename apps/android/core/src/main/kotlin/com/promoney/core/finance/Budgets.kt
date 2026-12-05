@@ -35,6 +35,29 @@ object Budgets {
         Period.CUSTOM -> start to (end ?: start)
     }
 
+    /** A date inside the period [steps] periods away from [ref] (negative = earlier). Custom budgets have one period. */
+    fun shift(period: Period, ref: LocalDate, steps: Long): LocalDate = when (period) {
+        Period.WEEKLY -> ref.plusWeeks(steps)
+        Period.MONTHLY -> ref.plusMonths(steps)
+        Period.ANNUAL -> ref.plusYears(steps)
+        Period.CUSTOM -> ref
+    }
+
+    /** Unspent amount carried into the next period: never negative (overspending is not carried). */
+    fun carryOver(previous: Status?): BigDecimal = previous?.remaining?.takeIf { it.signum() > 0 } ?: BigDecimal.ZERO
+
+    /** Days left in the period counting [today]; 0 once the period is over, the full length before it starts. */
+    fun daysLeft(period: Pair<LocalDate, LocalDate>, today: LocalDate): Long = when {
+        today.isAfter(period.second) -> 0
+        today.isBefore(period.first) -> period.first.until(period.second, java.time.temporal.ChronoUnit.DAYS) + 1
+        else -> today.until(period.second, java.time.temporal.ChronoUnit.DAYS) + 1
+    }
+
+    /** How much can be spent per day for the rest of the period without going over (0 when nothing is left). */
+    fun perDay(remaining: BigDecimal, daysLeft: Long, scale: Int = 2): BigDecimal =
+        if (daysLeft <= 0 || remaining.signum() <= 0) BigDecimal.ZERO.setScale(scale)
+        else remaining.divide(BigDecimal(daysLeft), scale, RoundingMode.DOWN)
+
     /** Thresholds newly crossed between two spend levels (for 50/80/100 % alerts). */
     fun crossedThresholds(limit: BigDecimal, before: BigDecimal, after: BigDecimal, thresholds: List<Int> = listOf(50, 80, 100)): List<Int> {
         if (limit.signum() <= 0) return emptyList()

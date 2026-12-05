@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Pre-Compose surfaces only: system splash (navy, matches the in-app splash) and the window behind the app. -->
-    <color name="canvas">#FF0F2A8A</color>
-    <color name="window">#FFF0F4FF</color>
+    <!-- Pre-Compose surfaces only: the system splash and the window behind the app use Midnight black (the default dark mode). -->
+    <color name="canvas">#FF000000</color>
+    <color name="window">#FF000000</color>
 </resources>

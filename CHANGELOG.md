@@ -2,6 +2,44 @@
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased] — Android app (full feature set)
+### Changed — Android app 0.4.0 (versionCode 4)
+- **Splash:** the animated splash from the supplied `splash_1.html` now plays at app start (`ui/lock/Splash.kt`). The wallet body, pages, ring, clasp click, shine, wordmark wipe, tagline and progress bar use the same timings, about 3.5 s; tap to skip. In dark mode it is drawn on black with a light wordmark gradient. The image layers were extracted from the HTML as lossless WebP (`res/drawable-nodpi/splash_*.webp`). The system splash is now a plain black window, so there is no double logo.
+- **One theme, Midnight:** the other palettes and the palette picker were removed. Settings › Appearance and Profile offer Dark / Light / System, and Dark is the default.
+- **Receipt scan animation:** the photo sits in a scanner frame with breathing corner brackets and a sweeping indigo/cyan line. Step text ("Finding the merchant", "Reading the date"…) cycles with bouncing dots. A green check pops in when the scan is done, and the review form slides in. Scanning shows for at least 1.8 s; the animation is static when animations are off.
+- **Transactions look like a bank statement:**
+  - columns: Date | Details | Amount (Dr/Cr) | Balance;
+  - a summary block above the rows: opening balance, money in, money out, closing balance;
+  - a month switcher and an account filter.
+  The running balance is shown for one account or several accounts that share a currency; pending rows do not move it. The account screen uses the same statement. (`core` `Statement`)
+- **Exact order:** rows are ordered by date, then by entry time (`created_at`), then by id. Same-day rows no longer jump around. Room migration 1→2 adds `transactions.createdAt`, and the sync cursor is reset once so existing rows get it.
+- **No manual refresh needed:** every screen reloads itself after any save, after a sync that brought changes, and when the app returns to the foreground (`DataBus`). The app syncs every 60 s while it is open. Loaded screens are cached, so going back shows data at once.
+- **Budgets:**
+  - overview card: what's left across all budgets, plus counts of budgets on track, near the limit and over;
+  - budget cards: amount left, status, days left, and "you can spend about X a day";
+  - budget detail:
+    - previous/next period navigation;
+    - edit name, overall limit, rollover and alert levels;
+    - tap a category limit to edit or remove it;
+    - the transactions counted in the period;
+  - rollover is now applied: the unspent part of the last period is added to each limit (overspending is not carried);
+  - the new-budget form has a currency picker, alert presets (50/80/100, 75/90/100, 80/95/100), removable category rows with no duplicates, and clear validation messages.
+  (`core` `Budgets.shift/carryOver/daysLeft/perDay`)
+- **Profile:**
+  - a header with avatar, name, email and verified badge;
+  - stats: accounts, transactions, tracking since;
+  - edit name, country (full list) and time zone;
+  - appearance and main currency;
+  - change password (checks the current password first);
+  - send an email-verification link;
+  - links to notifications, categories, tags, security, export, and data & privacy;
+  - sign out.
+### Removed — Android app 0.4.0
+- **Document Vault** (screen, route and client calls).
+- **Sync tab** from More. Sync still runs in the background. If a change ever needs a decision, a banner on Home opens "Review changes".
+### Fixed — Android app 0.4.0
+- **Name shows as "Profile":** after you opened a screen and came back, the More tab sometimes showed the placeholder instead of your name. The last known name is now cached and shown while loading or offline.
+- More › Accounts now reads "Bank, cash and wallet balances" instead of the old foreign-currency text.
+
 ### Changed — Android app 0.3.0 (versionCode 3): redesign
 - **New look ("ProMoney Blue"):** the new default palette. The light background is #F0F4FF with white cards and #1A56DB as the primary colour, plus a navy dark mode. The 8 older palettes are still in Settings › Appearance. Light is now the default; dark and "system" are still available.
 - **Font:** Plus Jakarta Sans everywhere, including amounts with tabular figures (SIL OFL 1.1). It replaces Inter and JetBrains Mono.

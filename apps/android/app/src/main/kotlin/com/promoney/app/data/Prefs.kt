@@ -47,6 +47,7 @@ class Prefs @Inject constructor(@ApplicationContext private val context: Context
     private val biometric = booleanPreferencesKey("biometric")
     private val verifyDismissed = booleanPreferencesKey("verify_dismissed")
     private val welcomeSeen = booleanPreferencesKey("welcome_seen")
+    private val profileName = stringPreferencesKey("profile_name")
 
     val notificationToggles: Flow<Map<NotificationType, Boolean>> =
         context.store.data.map { p -> NotificationType.entries.associateWith { p[k(it)] ?: false } }
@@ -54,10 +55,10 @@ class Prefs @Inject constructor(@ApplicationContext private val context: Context
     suspend fun isOn(t: NotificationType) = context.store.data.first()[k(t)] ?: false
 
     /** dark (default) · light · system */
-    val themeFlow: Flow<String> = context.store.data.map { it[theme] ?: "light" }
+    val themeFlow: Flow<String> = context.store.data.map { it[theme] ?: "dark" }
     suspend fun setTheme(v: String) = context.store.edit { it[theme] = v }
 
-    /** Colour palette id (core Palettes): indigo, emerald, ocean, rose, violet, amber, teal, midnight. */
+    /** Colour palette id (core Palettes). Only "midnight" exists now; older saved ids fall back to it. */
     val paletteFlow: Flow<String> = context.store.data.map { it[palette] ?: com.promoney.core.theme.Palettes.DEFAULT }
     suspend fun setPalette(v: String) = context.store.edit { it[palette] = v }
 
@@ -93,6 +94,10 @@ class Prefs @Inject constructor(@ApplicationContext private val context: Context
 
     val welcomeSeenFlow: Flow<Boolean> = context.store.data.map { it[welcomeSeen] ?: false }
     suspend fun setWelcomeSeen() = context.store.edit { it[welcomeSeen] = true }
+
+    /** Last known display name, so the greeting and More › profile never fall back to a placeholder (cleared on sign-out). */
+    val profileNameFlow: Flow<String?> = context.store.data.map { it[profileName] }
+    suspend fun setProfileName(v: String?) = context.store.edit { if (v.isNullOrBlank()) it.remove(profileName) else it[profileName] = v }
 
     /** Stable per-install id used as user_devices.id. */
     suspend fun installId(): String = context.store.data.first()[installId] ?: UUID.randomUUID().toString().also { id -> context.store.edit { it[installId] = id } }

@@ -107,7 +107,8 @@ fun errorText(code: String): Int = when (code) {
 fun ErrorMessage(code: String?) {
     if (code == null) return
     Text(
-        stringResource(errorText(code)),
+        // Codes map to translated strings; a full sentence (screen-side validation) is shown as written.
+        if (code.contains(' ')) code else stringResource(errorText(code)),
         color = MaterialTheme.colorScheme.error,
         style = MaterialTheme.typography.bodyMedium,
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },

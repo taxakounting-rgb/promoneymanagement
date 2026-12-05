@@ -30,9 +30,11 @@ class PalettesTest {
     }
 
     @Test
-    fun `ids are unique and default exists`() {
-        assertEquals(Palettes.all.size, Palettes.all.map { it.id }.toSet().size)
-        assertTrue(Palettes.all.size >= 8)
-        assertEquals("promoney", Palettes.byId("does-not-exist").id)
+    fun `midnight is the only theme and the fallback`() {
+        assertEquals(listOf("midnight"), Palettes.all.map { it.id })
+        assertEquals("midnight", Palettes.DEFAULT)
+        // Ids saved by older versions (indigo, promoney…) fall back to Midnight.
+        assertEquals("midnight", Palettes.byId("promoney").id)
+        assertTrue(Palettes.byId(null).id == "midnight")
     }
 }

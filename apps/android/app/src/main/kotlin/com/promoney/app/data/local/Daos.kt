@@ -27,14 +27,18 @@ interface LedgerDao {
     @Upsert suspend fun upsertCategories(rows: List<CategoryEntity>)
     @Query("DELETE FROM categories WHERE id = :id") suspend fun deleteCategory(id: String)
 
-    @Query("SELECT * FROM transactions WHERE txnDate BETWEEN :from AND :to ORDER BY txnDate DESC, id DESC")
+    @Query("SELECT * FROM transactions WHERE txnDate BETWEEN :from AND :to ORDER BY txnDate DESC, createdAt DESC, id DESC")
     fun observeTransactions(from: String, to: String): Flow<List<TxnEntity>>
 
-    @Query("SELECT * FROM transactions WHERE accountId = :accountId ORDER BY txnDate DESC, id DESC LIMIT :limit")
+    @Query("SELECT * FROM transactions WHERE accountId = :accountId ORDER BY txnDate DESC, createdAt DESC, id DESC LIMIT :limit")
     fun observeAccountTransactions(accountId: String, limit: Int = 500): Flow<List<TxnEntity>>
 
-    @Query("SELECT * FROM transactions ORDER BY txnDate DESC, id DESC LIMIT :limit")
+    @Query("SELECT * FROM transactions ORDER BY txnDate DESC, createdAt DESC, id DESC LIMIT :limit")
     fun observeRecent(limit: Int): Flow<List<TxnEntity>>
+
+    /** Every cached transaction, newest first (for statement running balances). */
+    @Query("SELECT * FROM transactions ORDER BY txnDate DESC, createdAt DESC, id DESC")
+    fun observeAllTransactions(): Flow<List<TxnEntity>>
 
     @Query("SELECT * FROM transactions WHERE txnDate BETWEEN :from AND :to")
     suspend fun transactionsBetween(from: String, to: String): List<TxnEntity>
