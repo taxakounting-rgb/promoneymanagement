@@ -94,7 +94,7 @@ object Tints {
     private fun t(fg: String, bg: String, dark: Boolean) =
         if (dark) Tint(hex(fg).copy(alpha = 1f).let { lerpToWhite(it, 0.35f) }, hex(fg).copy(alpha = 0.22f)) else Tint(hex(fg), hex(bg))
     private fun lerpToWhite(c: Color, f: Float) = Color(c.red + (1 - c.red) * f, c.green + (1 - c.green) * f, c.blue + (1 - c.blue) * f, 1f)
-    fun blue(dark: Boolean) = t("#4F46E5", "#EEF0FF", dark)   // Midnight indigo
+    fun blue(dark: Boolean) = t("#0050E6", "#EAF1FF", dark)   // logo royal blue
     fun violet(dark: Boolean) = t("#6626D9", "#F3EEFF", dark)
     fun amber(dark: Boolean) = t("#D97706", "#FFF8EC", dark)
     fun pink(dark: Boolean) = t("#C2185B", "#FFF0F5", dark)
@@ -106,11 +106,11 @@ object Tints {
 @Composable
 fun tint(pick: Tints.(Boolean) -> Tint): Tint = Tints.pick(LocalFinanceColors.current.isDark)
 
-/** Midnight gradients: deep indigo → indigo for the balance card, indigo → violet for plans and buttons. */
-val HeroGradient = listOf(Color(0xFF1E1B4B), Color(0xFF4338CA))
-val PlanGradient = listOf(Color(0xFF4338CA), Color(0xFF6D28D9))
-val SplashGradient = listOf(Color(0xFF0B0B1A), Color(0xFF1E1B4B), Color(0xFF312E81))
-val ActionGradient = listOf(Color(0xFF4F46E5), Color(0xFF3730A3))
+/** Logo gradients: navy → royal blue for the balance card, royal → bright blue for plans, blue for buttons. */
+val HeroGradient = listOf(Color(0xFF00188D), Color(0xFF0144EF))
+val PlanGradient = listOf(Color(0xFF0144EF), Color(0xFF0B7BE8))
+val SplashGradient = listOf(Color(0xFF000814), Color(0xFF00188D), Color(0xFF0144EF))
+val ActionGradient = listOf(Color(0xFF0A5BFF), Color(0xFF0033B8))
 
 val AmountStyle = TextStyle(fontFamily = MoneyFont, fontFeatureSettings = "tnum", fontWeight = FontWeight.Bold, fontSize = 16.sp)
 

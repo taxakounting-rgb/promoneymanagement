@@ -56,7 +56,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.promoney.app.data.remote.ProfileDto
-import com.promoney.app.ui.components.Avatar
 import com.promoney.app.ui.components.ErrorMessage
 import com.promoney.app.ui.components.GroupCard
 import com.promoney.app.ui.components.LoadContent
@@ -74,8 +73,6 @@ import com.promoney.app.ui.theme.HeroGradient
 import com.promoney.app.ui.theme.LocalFinanceColors
 import com.promoney.app.ui.theme.tint
 import com.promoney.core.auth.SignupValidator
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private data class Country(val code: String, val name: String)
@@ -104,7 +101,6 @@ fun ProfileScreen(back: () -> Unit, go: (String) -> Unit = {}, signedOut: () -> 
         LoadContent(data.state, data.refresh, pad, data.refreshing) { (p, settings, codes) ->
             Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                 ProfileHeader(p, r.account.email)
-                ProfileStats()
 
                 GroupCard("Personal details") {
                     NavRow("Name", p.displayName?.takeIf { it.isNotBlank() } ?: "Add your name", Icons.Filled.Person, tint { blue(it) }) { editDetails = true }
@@ -171,7 +167,12 @@ internal fun ProfileHeader(p: ProfileDto, email: String?) {
     val name = p.displayName?.takeIf { it.isNotBlank() }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Brush.linearGradient(HeroGradient)).padding(vertical = 24.dp, horizontal = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Avatar(name, 84.dp)
+        // Always a white disc with blue initials: readable on the blue header in both dark and light mode.
+        androidx.compose.foundation.layout.Box(Modifier.size(84.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color.White),
+            contentAlignment = Alignment.Center) {
+            Text(com.promoney.app.ui.components.initials(name), color = Color(0xFF0144EF), fontWeight = FontWeight.ExtraBold,
+                style = MaterialTheme.typography.headlineMedium)
+        }
         Spacer(Modifier.height(4.dp))
         Text(name ?: "Your name", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = Color.White, textAlign = TextAlign.Center)
         if (email != null) Text(email, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = .8f))
@@ -181,29 +182,6 @@ internal fun ProfileHeader(p: ProfileDto, email: String?) {
             Text((if (p.emailVerifiedAt != null) "  Email verified" else "Email not verified") + " · ${p.defaultCurrency} · ${p.countryCode}",
                 style = MaterialTheme.typography.labelSmall, color = Color.White)
         }
-    }
-}
-
-/** Accounts, transactions and how long you've been tracking, from this phone's ledger (no network). */
-@Composable
-private fun ProfileStats() {
-    val r = repos()
-    val accounts by r.ledger.accounts.collectAsState(initial = emptyList())
-    val txns by r.ledger.allTransactions.collectAsState(initial = emptyList())
-    val since = txns.minOfOrNull { it.txnDate }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Stat("${accounts.size}", if (accounts.size == 1) "Account" else "Accounts", Modifier.weight(1f))
-        Stat("${txns.size}", if (txns.size == 1) "Transaction" else "Transactions", Modifier.weight(1f))
-        Stat(since?.format(DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH)) ?: "–", "Tracking since", Modifier.weight(1f))
-    }
-}
-
-@Composable
-private fun Stat(value: String, label: String, modifier: Modifier) {
-    Column(modifier.clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surface).padding(vertical = 14.dp, horizontal = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
-        Text(label, style = MaterialTheme.typography.labelSmall, color = LocalFinanceColors.current.muted, maxLines = 1)
     }
 }
 

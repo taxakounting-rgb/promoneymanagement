@@ -129,9 +129,9 @@ fun WelcomeSlides(done: () -> Unit) {
                     Spacer(Modifier.height(32.dp))
                     Row(Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(50)).background(androidx.compose.ui.graphics.Color.White)
                         .pressable(label = "Get started", onClick = done), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Get Started", color = androidx.compose.ui.graphics.Color(0xFF4F46E5), style = MaterialTheme.typography.titleMedium)
+                        Text("Get Started", color = androidx.compose.ui.graphics.Color(0xFF0A5BFF), style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.width(8.dp))
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = androidx.compose.ui.graphics.Color(0xFF4F46E5))
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = androidx.compose.ui.graphics.Color(0xFF0A5BFF))
                     }
                 }
             }
@@ -144,7 +144,7 @@ fun WelcomeSlides(done: () -> Unit) {
 private fun CardsIllustration(t: Float) {
     val white = androidx.compose.ui.graphics.Color.White
     androidx.compose.foundation.layout.Box(Modifier.size(300.dp, 260.dp)) {
-        listOf(Triple(-14f, 0xFF6626D9, 40.dp), Triple(-6f, 0xFF2C6CF8, 70.dp), Triple(4f, 0xFF0F3AAF, 100.dp)).forEachIndexed { i, (rot, color, top) ->
+        listOf(Triple(-14f, 0xFF00ABFC, 40.dp), Triple(-6f, 0xFF0897FF, 70.dp), Triple(4f, 0xFF0144EF, 100.dp)).forEachIndexed { i, (rot, color, top) ->
             androidx.compose.foundation.layout.Box(Modifier.align(Alignment.TopCenter).padding(top = top).size(230.dp, 140.dp)
                 .graphicsLayer { rotationZ = rot }
                 .clip(RoundedCornerShape(20.dp))
@@ -155,7 +155,7 @@ private fun CardsIllustration(t: Float) {
                     Row(Modifier.align(Alignment.BottomStart), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         repeat(4) { androidx.compose.foundation.layout.Box(Modifier.size(28.dp, 6.dp).clip(RoundedCornerShape(3.dp)).background(white.copy(alpha = 0.7f))) }
                     }
-                    androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(com.promoney.app.R.drawable.ic_shield_logo), null,
+                    androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(com.promoney.app.R.drawable.logo_white), null,
                         Modifier.align(Alignment.TopEnd).size(26.dp))
                 }
             }

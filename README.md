@@ -28,7 +28,7 @@ Personal finance platform: **Android (Kotlin + Jetpack Compose)** and **Web (Nex
 | 8 | Design tokens (indigo-violet-cyan) | [shared/design-tokens](shared/design-tokens) → CSS / Kotlin / Swift | ✅ 111/111 WCAG AA pairs |
 | 9 | Free-service setup guide | [docs/setup.md](docs/setup.md), [docs/scaling.md](docs/scaling.md) | review |
 | 10 | Web signup → onboarding → dashboard | [apps/web](apps/web) | ✅ typecheck, tests, build; browser E2E vs stubbed API |
-| 11 | Android app (all modules) | [apps/android](apps/android) | ✅ builds (debug + minified release), lint clean, `core` 44/44, row-contract 4/4, sync-engine 5/5 (v0.4.0) |
+| 11 | Android app (all modules) | [apps/android](apps/android) | ✅ builds (debug + minified release), lint clean, `core` 44/44, row-contract 4/4, sync-engine 5/5 (v0.4.1) |
 | 12 | iOS signup + onboarding wizard | [apps/ios](apps/ios) | ⏸ paused (Android first); never compiled |
 | 13 | Offline sync state machine | [docs/architecture/sync-state-machine.md](docs/architecture/sync-state-machine.md) | server side ✅ tested |
 | 14 | Testing strategy + critical cases | [docs/testing/testing-strategy.md](docs/testing/testing-strategy.md) | — |

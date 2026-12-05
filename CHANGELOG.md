@@ -2,6 +2,12 @@
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased] — Android app (full feature set)
+### Changed — Android app 0.4.1 (versionCode 5)
+- **Logo colours everywhere:** the Midnight theme now uses the wallet logo's blues (navy #00188D, royal #0144EF, bright #0897FF, cyan #00ABFC) instead of indigo/violet. This covers the dark and light schemes, the balance/plan/button gradients, the welcome cards, the scan line, shadows and icon tiles. Every colour still passes WCAG AA.
+- **App icon and logo:** the launcher icon is the wallet logo on white (with a themed-icon layer). The in-app logo, the hero-card mark and the notification icon use the same logo; the old shield mark was removed.
+- **Splash:** the soft bubbles in the top-right and bottom-left corners were removed.
+- **Profile:** the Accounts / Transactions / Tracking-since strip was removed. The avatar on the header is now a white disc, so it stays readable in dark mode.
+
 ### Changed — Android app 0.4.0 (versionCode 4)
 - **Splash:** the animated splash from the supplied `splash_1.html` now plays at app start (`ui/lock/Splash.kt`). The wallet body, pages, ring, clasp click, shine, wordmark wipe, tagline and progress bar use the same timings, about 3.5 s; tap to skip. In dark mode it is drawn on black with a light wordmark gradient. The image layers were extracted from the HTML as lossless WebP (`res/drawable-nodpi/splash_*.webp`). The system splash is now a plain black window, so there is no double logo.
 - **One theme, Midnight:** the other palettes and the palette picker were removed. Settings › Appearance and Profile offer Dark / Light / System, and Dark is the default.

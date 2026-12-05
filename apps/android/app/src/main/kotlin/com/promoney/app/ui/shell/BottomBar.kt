@@ -45,7 +45,7 @@ import com.promoney.app.ui.theme.LocalFinanceColors
 fun ProMoneyBottomBar(route: String?, onTab: (String) -> Unit, onAdd: () -> Unit) {
     val fc = LocalFinanceColors.current
     Box(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().shadow(16.dp, ambientColor = Color(0x224F46E5), spotColor = Color(0x224F46E5))
+        Column(Modifier.fillMaxWidth().shadow(16.dp, ambientColor = Color(0x220A5BFF), spotColor = Color(0x220A5BFF))
             .background(MaterialTheme.colorScheme.surface).navigationBarsPadding()) {
             HorizontalDivider(color = fc.border)
             Row(Modifier.fillMaxWidth().height(72.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -57,7 +57,7 @@ fun ProMoneyBottomBar(route: String?, onTab: (String) -> Unit, onAdd: () -> Unit
             }
         }
         Box(Modifier.align(Alignment.TopCenter).offset(y = (-20).dp).size(56.dp)
-            .shadow(14.dp, CircleShape, ambientColor = Color(0x664F46E5), spotColor = Color(0x994F46E5))
+            .shadow(14.dp, CircleShape, ambientColor = Color(0x660A5BFF), spotColor = Color(0x990A5BFF))
             .clip(CircleShape).background(Brush.linearGradient(ActionGradient))
             .pressable(label = "New transaction", onClick = onAdd), contentAlignment = Alignment.Center) {
             Icon(Icons.Filled.Add, "New transaction", tint = Color.White, modifier = Modifier.size(28.dp))

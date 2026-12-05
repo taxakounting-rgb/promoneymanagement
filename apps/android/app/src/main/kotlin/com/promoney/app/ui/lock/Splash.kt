@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,7 +26,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -72,9 +70,9 @@ fun BrandSplash(dark: Boolean, motion: Boolean, onDone: () -> Unit) {
     }
     val t = time.value
     val bg = if (dark) Color(0xFF000000) else Color(0xFFF5F7FC)
-    val tagColor = if (dark) Color(0xFFA1A1AA) else Color(0xFF5B6B8C)
+    val tagColor = if (dark) Color(0xFFA3ACBA) else Color(0xFF5B6B8C)
     val proColor = if (dark) Color(0xFF8AB4FF) else Color(0xFF2563EB)
-    val track = if (dark) Color(0xFF1C1C21) else Color(0xFFE1E7F3)
+    val track = if (dark) Color(0xFF161C27) else Color(0xFFE1E7F3)
 
     Box(
         Modifier.fillMaxSize().background(bg)
@@ -82,16 +80,6 @@ fun BrandSplash(dark: Boolean, motion: Boolean, onDone: () -> Unit) {
             .semantics { contentDescription = "ProMoney. Manage money like a pro." },
         contentAlignment = Alignment.Center,
     ) {
-        // Soft brand light in the background, drifting slowly (blobIn .1s/1.2s, drift 9s alternate).
-        val blobIn = progress(t, 100f, 1200f, FastOutSlowInEasing)
-        val drift = if (t > 1300f) ((t - 1300f) / 9000f).coerceAtMost(1f) else 0f
-        Box(Modifier.size(300.dp).align(Alignment.TopEnd)
-            .graphicsLayer { translationX = 110.dp.toPx() - 24.dp.toPx() * drift; translationY = -90.dp.toPx() + 30.dp.toPx() * drift; scaleX = 1f + .08f * drift; scaleY = scaleX; alpha = blobIn }
-            .blur(60.dp).clip(CircleShape).background(Color(0x212563EB)))
-        Box(Modifier.size(280.dp).align(Alignment.BottomStart)
-            .graphicsLayer { translationX = -120.dp.toPx() - 24.dp.toPx() * drift; translationY = 100.dp.toPx() + 30.dp.toPx() * drift; alpha = progress(t, 250f, 1200f, FastOutSlowInEasing) }
-            .blur(60.dp).clip(CircleShape).background(Color(0x1C06B6D4)))
-
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(22.dp)) {
             LogoMark(t, dark)
             Wordmark(t, dark)

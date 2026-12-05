@@ -29,12 +29,13 @@ object Palettes {
     )
 
     /**
-     * "Midnight": the one ProMoney theme. Dark (default) is true black with indigo accents;
-     * light is soft zinc grey with white cards. Every text/money colour passes WCAG AA (PalettesTest).
+     * "Midnight": the one ProMoney theme, coloured from the wallet logo (navy #00188D, royal blue #0144EF,
+     * bright blue #0897FF, cyan #00ABFC). Dark (default) is true black with blue-tinted cards; light is a
+     * cool blue-grey with white cards. Every text/money colour passes WCAG AA (PalettesTest).
      */
     private val midnight = Palette("midnight", "Midnight",
-        dark("#000000", "#111114", "#1C1C21", "#000000", "#27272A", "#A1A1AA", "#E4E4E7", "#A1A1AA", "#A5B4FC", "#C4B5FD", "#67E8F9", "#4F46E5", "#22D3EE"),
-        light("#F4F4F5", "#E4E4E7", "#D4D4D8", "#4F46E5", "#7C3AED", "#0891B2", "#4338CA"))
+        dark("#000000", "#0D1117", "#161C27", "#000000", "#232B38", "#94A3B8", "#E2E8F0", "#A3ACBA", "#5AB0FF", "#38BDF8", "#22D3EE", "#0A5BFF", "#38BDF8"),
+        light("#F3F6FB", "#E6ECF5", "#D3DCEA", "#0047E0", "#0B6BD8", "#0369A1", "#0047E0"))
 
     val all: List<Palette> = listOf(midnight)
 

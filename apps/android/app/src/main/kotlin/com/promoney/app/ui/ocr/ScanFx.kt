@@ -58,7 +58,7 @@ import androidx.compose.ui.unit.dp
 import com.promoney.app.ui.theme.LocalFinanceColors
 import com.promoney.app.ui.theme.LocalMotion
 
-private val Laser = Color(0xFF818CF8)      // Midnight indigo
+private val Laser = Color(0xFF3DA9FF)      // logo bright blue
 private val LaserGlow = Color(0xFF22D3EE)  // cyan edge
 
 /**
@@ -76,7 +76,7 @@ fun ScannerFrame(image: ImageBitmap, scanning: Boolean, done: Boolean, modifier:
     LaunchedEffect(done) { if (done) { pop.snapTo(0f); pop.animateTo(1f, if (motion) spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessLow) else tween(0)) } else pop.snapTo(0f) }
     val y = if (motion && scanning) sweep else .5f
 
-    Box(modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(24.dp)).background(Color(0xFF0B0B12)), contentAlignment = Alignment.Center) {
+    Box(modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(24.dp)).background(Color(0xFF05080F)), contentAlignment = Alignment.Center) {
         Image(image, "Receipt photo", Modifier.fillMaxSize().padding(18.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Fit)
         Canvas(Modifier.fillMaxSize()) {
             val inset = 10.dp.toPx()

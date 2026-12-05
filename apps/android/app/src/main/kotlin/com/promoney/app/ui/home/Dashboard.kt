@@ -224,7 +224,7 @@ internal fun BalanceHero(accts: List<AccountUi>, currency: String, ex: Extras?, 
     val balance = nw?.netWorth ?: accts.filter { it.currency == currency && it.entity.includeInNetWorth && !it.archived }.fold(BigDecimal.ZERO) { s, a -> s + a.balance }
     com.promoney.app.ui.components.EnterAnimated {
         Column(Modifier.fillMaxWidth()
-            .shadow(18.dp, RoundedCornerShape(24.dp), ambientColor = androidx.compose.ui.graphics.Color(0x554F46E5), spotColor = androidx.compose.ui.graphics.Color(0x664F46E5))
+            .shadow(18.dp, RoundedCornerShape(24.dp), ambientColor = androidx.compose.ui.graphics.Color(0x550A5BFF), spotColor = androidx.compose.ui.graphics.Color(0x660A5BFF))
             .clip(RoundedCornerShape(24.dp))
             .background(androidx.compose.ui.graphics.Brush.linearGradient(com.promoney.app.ui.theme.HeroGradient))
             .pressable(label = "Open accounts", onClick = open)
@@ -241,7 +241,7 @@ internal fun BalanceHero(accts: List<AccountUi>, currency: String, ex: Extras?, 
             else if (!nw.missingRates.isNullOrEmpty()) Text("Not included (no exchange rate yet): ${nw.missingRates.joinToString()}", color = soft, style = MaterialTheme.typography.bodySmall)
             androidx.compose.foundation.layout.Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(com.promoney.app.R.drawable.ic_shield_logo), null, Modifier.size(22.dp))
+                androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(com.promoney.app.R.drawable.logo_white), null, Modifier.size(22.dp))
                 androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
                 Text("ProMoney", color = white, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
             }
