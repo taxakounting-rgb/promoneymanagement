@@ -30,7 +30,7 @@ import com.promoney.app.ui.theme.LocalFinanceColors
 import com.promoney.app.ui.theme.LocalMotion
 
 /**
- * The ProMoney mark (gradient tile, "P", coin). It pops in with a spring on first
+ * The ProMoney wallet logo (same art as the app icon). It pops in with a spring on first
  * show; with [float] it also bobs gently. Both are skipped when motion is off.
  */
 @Composable

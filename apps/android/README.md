@@ -24,7 +24,7 @@ The full ProMoney app for Android: native Compose screens (no WebViews), offline
 * **Auto-refresh:** `data/DataBus.kt` bumps after saves and data-changing syncs; `rememberLoad` reloads on it, so no screen needs a manual refresh. Background sync runs every 60 s in the foreground; conflicts surface on Home.
 * **Statement order:** Room v2 adds `transactions.createdAt`; rows sort by date, entry time, id (`core` `Statement`).
 * **Motion:** screen transitions, card enter, amount count-up, progress fill and list re-ordering. It turns off with the in-app switch or the system "Remove animations" setting.
-* **Logo:** an adaptive icon (`res/drawable/ic_launcher_*`, including a monochrome layer for themed icons) and the `logo_mark` drawable used by the animated `LogoMark`. The source SVG is `shared/design-assets/logo.svg`.
+* **Logo:** the wallet logo. Adaptive launcher icon = white background + PNG foreground and monochrome (themed icons) layers in `res/mipmap-<density>/`; the in-app `LogoMark` uses `res/drawable-nodpi/logo_mark.webp`. Sources: `shared/design-assets/logo-wallet.png` (transparent) and `play-store-icon-512.png`.
 * **Font:** Plus Jakarta Sans (amounts use tabular figures), bundled in `res/font` (SIL OFL 1.1, texts in `assets/licenses`).
 
 ## Architecture
