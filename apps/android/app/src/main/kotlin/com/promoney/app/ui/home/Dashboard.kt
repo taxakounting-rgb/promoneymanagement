@@ -67,6 +67,7 @@ import com.promoney.app.ui.theme.LocalFinanceColors
 import com.promoney.app.ui.txn.TxnRow
 import com.promoney.core.finance.Budgets
 import java.math.BigDecimal
+import kotlinx.coroutines.async
 import java.time.LocalDate
 
 @Composable
@@ -92,20 +93,23 @@ fun DashboardScreen(go: (String) -> Unit) {
     val update = (updateLoad.state as? Load.Ready)?.value
     LaunchedEffect(Unit) { r.write { r.ledger.currencies(); r.ledger.syncNow(); r.account.flushPendingReceipts { r.ledger.isSynced(it) } } }
 
-    val profile = rememberLoad { r.account.profile() to r.account.settings() }
-    val reporting = (profile.state as? Load.Ready)?.value?.second?.reportingCurrency ?: (profile.state as? Load.Ready)?.value?.first?.defaultCurrency ?: "PKR"
+    val profile = com.promoney.app.ui.components.rememberStableLoad("home.profile", r.account.email) { r.account.profile() to r.account.settings() }
+    val reporting = (profile.state as? Load.Ready)?.value?.let { (pr, st) -> st?.reportingCurrency ?: pr?.defaultCurrency }
+        ?.also { HomeMemo.reporting = it } ?: HomeMemo.reporting.takeIf { HomeMemo.owner == r.account.email } ?: "PKR"
     val month = LocalDate.now()
-    // Last good figures: a failed or in-flight reload never blanks a card (the budget card used to vanish).
-    var lastExtras by remember { mutableStateOf<Extras?>(null) }
-    val extras = rememberLoad(reporting) {
-        val prev = lastExtras
-        Extras(
-            flow = r.insights.monthTotals(reporting, month),
-            netWorth = runCatching { r.account.netWorth(reporting) }.getOrElse { prev?.netWorth },
-            cards = runCatching { r.planning.cardSummaries() }.getOrElse { prev?.cards ?: emptyList() },
-            budget = runCatching { r.planning.budgets().firstOrNull { it.status == "active" }?.let { r.planning.budgetView(it) } }.getOrElse { prev?.budget },
-            health = runCatching { r.insights.healthScore(reporting) }.getOrElse { prev?.health },
-        ).also { lastExtras = it }
+    // Last good figures, kept for the whole app run: coming back to Home (or a failed / in-flight
+    // reload) never blanks the budget, net worth, cards or health cards.
+    val extras = com.promoney.app.ui.components.rememberStableLoad("home.extras", r.account.email, reporting) {
+        val prev = HomeMemo.extras.takeIf { HomeMemo.owner == r.account.email }
+        kotlinx.coroutines.coroutineScope {
+            // Independent server calls run side by side, so a refresh takes as long as the slowest one.
+            val flow = async { r.insights.monthTotals(reporting, month) }
+            val netWorth = async { runCatching { r.account.netWorth(reporting) }.getOrElse { prev?.netWorth } }
+            val cards = async { runCatching { r.planning.cardSummaries() }.getOrElse { prev?.cards ?: emptyList() } }
+            val budget = async { runCatching { r.planning.budgets().firstOrNull { it.status == "active" }?.let { r.planning.budgetView(it) } }.getOrElse { prev?.budget } }
+            val health = async { runCatching { r.insights.healthScore(reporting) }.getOrElse { prev?.health } }
+            Extras(flow = flow.await(), netWorth = netWorth.await(), cards = cards.await(), budget = budget.await(), health = health.await())
+        }.also { HomeMemo.owner = r.account.email; HomeMemo.extras = it }
     }
     val p = (profile.state as? Load.Ready)?.value?.first
     val cachedName by r.account.profileName.collectAsState(initial = null)
@@ -146,7 +150,7 @@ fun DashboardScreen(go: (String) -> Unit) {
                     item { EmptyState("Let’s set up your money", "Add your first account to start tracking.", "Add account") { go(R.ACCOUNT_NEW) } }
                     return@LazyColumn
                 }
-                val ex = (extras.state as? Load.Ready)?.value ?: lastExtras
+                val ex = (extras.state as? Load.Ready)?.value ?: HomeMemo.extras.takeIf { HomeMemo.owner == r.account.email }
                 item(key = "hero") { BalanceHero(accts, reporting, ex) { go(R.ACCOUNTS) } }
                 item(key = "actions") { QuickActions(go) }
                 item(key = "last-header") { com.promoney.app.ui.components.SectionHeader("Last Transactions", "See all") { go(R.TXNS) } }
@@ -346,4 +350,12 @@ fun DashboardLayoutScreen(back: () -> Unit) {
             item { TextButton(onClick = { r.write { r.prefs.setDashboardLayout("") } }) { Text("Reset to default") } }
         }
     }
+}
+
+/** Home's last figures for this app run (cleared when the process ends; never written to disk). */
+internal object HomeMemo {
+    /** Whose figures these are, so a different account never sees them. */
+    @Volatile var owner: String? = null
+    @Volatile var extras: Extras? = null
+    @Volatile var reporting: String? = null
 }

@@ -2,6 +2,9 @@
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased] — Android app (full feature set)
+### Fixed — Android app 0.5.1 (versionCode 7)
+- **Home budget showed "—" for 1–2 s when coming back from another page.** Home's last figures (budget, net worth, cards, health) and profile now stay in memory for the whole app run under a fixed key (`rememberStableLoad`), scoped to the signed-in account, so Home shows them at once even when it is rebuilt. The reload runs the five server calls side by side instead of one after another.
+
 ### Changed — Android app 0.5.0 (versionCode 6)
 - **Amounts show 2 decimals:** edit forms (transactions, refunds, bills, subscriptions, savings, cards, budgets, debts, receipt scan) and every report/export cell now show `1500.00` instead of the stored `1500.0000`. Values with real extra precision (for example FX rates) are kept as they are.
 - **No more refresh spinner after every change:** after a save or a sync the screens swap the new data in silently; the spinner only shows for a manual pull-to-refresh. Returning to the app starts a sync but no longer reloads every screen.

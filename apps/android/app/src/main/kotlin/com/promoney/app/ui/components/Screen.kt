@@ -75,10 +75,23 @@ private object LoadCache {
  * app ([com.promoney.app.data.DataBus]): after a save, a sync or returning to the app.
  * refresh() reloads on demand (pull-to-refresh).
  */
-@Suppress("UNCHECKED_CAST")
 @Composable
 fun <T> rememberLoad(vararg keys: Any?, fetch: suspend () -> T): Loader<T> {
     val id = androidx.compose.runtime.saveable.rememberSaveable { java.util.UUID.randomUUID().toString() }
+    return loadWithCache(id, keys, fetch)
+}
+
+/**
+ * Like [rememberLoad], but the last result is kept under a fixed [cacheId] for the whole app run,
+ * so a screen that is rebuilt from scratch (not just restored) still shows its figures at once.
+ * Use for single-instance screens such as Home.
+ */
+@Composable
+fun <T> rememberStableLoad(cacheId: String, vararg keys: Any?, fetch: suspend () -> T): Loader<T> = loadWithCache(cacheId, keys, fetch)
+
+@Suppress("UNCHECKED_CAST")
+@Composable
+private fun <T> loadWithCache(id: String, keys: Array<out Any?>, fetch: suspend () -> T): Loader<T> {
     val cacheKey = id + "|" + keys.joinToString("|")
     var state: Load<T> by remember(*keys) { mutableStateOf((LoadCache.get(cacheKey) as Load<T>?) ?: Load.Loading) }
     var tick by remember(*keys) { mutableIntStateOf(0) }
