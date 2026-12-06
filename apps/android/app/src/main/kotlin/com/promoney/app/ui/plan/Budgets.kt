@@ -418,7 +418,7 @@ private fun LimitDialog(currency: String, options: List<Pair<com.promoney.app.da
                         dismiss: () -> Unit, onRemove: (() -> Unit)?, save: (String, BigDecimal) -> Unit) {
     val r = repos()
     var cat by remember { mutableStateOf(initialCat) }
-    var amount by remember { mutableStateOf(initialAmount?.stripTrailingZeros()?.toPlainString() ?: "") }
+    var amount by remember { mutableStateOf(com.promoney.app.ui.components.editAmount(initialAmount)) }
     var error by remember { mutableStateOf<String?>(null) }
     AlertDialog(onDismissRequest = dismiss, title = { Text(if (initialCat == null) "Add category limit" else "Edit category limit") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -440,7 +440,7 @@ private fun EditBudgetDialog(v: BudgetView, dismiss: () -> Unit, save: (String, 
     val r = repos()
     val ccy = v.budget.currencyCode
     var name by remember { mutableStateOf(v.budget.name) }
-    var total by remember { mutableStateOf(v.budget.totalLimit?.stripTrailingZeros()?.toPlainString() ?: "") }
+    var total by remember { mutableStateOf(com.promoney.app.ui.components.editAmount(v.budget.totalLimit)) }
     var rollover by remember { mutableStateOf(v.budget.rolloverEnabled) }
     var alerts by remember { mutableStateOf(ALERT_PRESETS.firstOrNull { it == v.budget.alertThresholds.sorted() } ?: v.budget.alertThresholds.sorted()) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -499,9 +499,9 @@ fun BudgetFormScreen(back: () -> Unit) {
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             (templates.state as? Load.Ready)?.value?.takeIf { it.isNotEmpty() }?.let { ts ->
                 Picker("Start from template", ts, null, { it.name }, { t ->
-                    name = t.name.removeSuffix(" (template)"); period = t.period; currency = t.currencyCode; total = t.totalLimit?.toPlainString() ?: ""; rollover = t.rolloverEnabled
+                    name = t.name.removeSuffix(" (template)"); period = t.period; currency = t.currencyCode; total = com.promoney.app.ui.components.editAmount(t.totalLimit); rollover = t.rolloverEnabled
                     alertsIdx = ALERT_PRESETS.indexOf(t.alertThresholds.sorted()).coerceAtLeast(0)
-                    r.write { limits.clear(); r.planning.budgetCategories(t.id).forEach { bc -> limits += bc.categoryId to bc.limitAmount.toPlainString() } }
+                    r.write { limits.clear(); r.planning.budgetCategories(t.id).forEach { bc -> limits += bc.categoryId to com.promoney.app.ui.components.editAmount(bc.limitAmount) } }
                 })
             }
             TextInput(name, { name = it }, "Name", maxLength = 80)

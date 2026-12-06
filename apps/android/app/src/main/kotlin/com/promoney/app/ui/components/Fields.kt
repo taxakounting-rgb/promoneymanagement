@@ -116,3 +116,13 @@ fun <T> Chips(options: List<T>, selected: T, labelOf: (T) -> String, onSelect: (
 
 /** Human labels for API enum values ("bank_current" → "Bank current"). */
 fun pretty(v: String): String = v.replace('_', ' ').replaceFirstChar { it.uppercase() }
+
+/**
+ * An amount ready for an input field: the server stores 4 decimal places ("1500.0000"),
+ * people expect the currency's own (1500.00). Blank or unparseable input stays as it is.
+ */
+fun editAmount(v: java.math.BigDecimal?, minorUnits: Int = 2): String =
+    v?.setScale(minorUnits, java.math.RoundingMode.HALF_EVEN)?.toPlainString() ?: ""
+
+fun editAmount(v: String?, minorUnits: Int = 2): String =
+    v?.trim()?.replace(",", "")?.toBigDecimalOrNull()?.let { editAmount(it, minorUnits) } ?: v.orEmpty()

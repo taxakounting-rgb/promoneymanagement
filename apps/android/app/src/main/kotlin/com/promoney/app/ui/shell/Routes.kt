@@ -61,6 +61,8 @@ object R {
     const val PROFILE = "profile"
     const val PRIVACY = "privacy"
     const val ABOUT = "about"
+    const val PRIVACY_POLICY = "legal-privacy"
+    const val TERMS = "legal-terms"
     const val SYNC = "sync"
     const val CATEGORIES = "categories"
     const val DASHBOARD_LAYOUT = "dashboard-layout"

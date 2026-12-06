@@ -149,7 +149,7 @@ fun BillDetailScreen(id: String, back: () -> Unit) {
                 items(history, key = { it.id }) { t -> ListRow(t.txnDate, accounts.firstOrNull { it.id == t.accountId }?.name, trailing = { MoneyText(BigDecimal(t.amount), t.currencyCode) }) }
             }
             if (pay) {
-                var amount by remember { mutableStateOf(b.expectedAmount?.toPlainString() ?: "") }
+                var amount by remember { mutableStateOf(com.promoney.app.ui.components.editAmount(b.expectedAmount)) }
                 var accountId by remember { mutableStateOf(b.accountId ?: accounts.firstOrNull { it.currency == b.currencyCode && !it.archived }?.id) }
                 var date by remember { mutableStateOf(LocalDate.now()) }
                 var error by remember { mutableStateOf<String?>(null) }
@@ -284,11 +284,11 @@ fun SubscriptionDetailScreen(id: String, back: () -> Unit) {
                 item { Text("Price history", style = MaterialTheme.typography.titleMedium) }
                 if (history.isEmpty()) item { Text("No price changes recorded.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 items(history, key = { it.id }) { h ->
-                    ListRow(h.effectiveDate ?: "", "${h.oldAmount?.toPlainString() ?: "—"} → ${h.newAmount?.toPlainString() ?: "—"} ${s.currencyCode}")
+                    ListRow(h.effectiveDate ?: "", "${h.oldAmount?.let { com.promoney.core.money.MoneyFormat.format(it, s.currencyCode) } ?: "—"} → ${h.newAmount?.let { com.promoney.core.money.MoneyFormat.format(it, s.currencyCode) } ?: "—"}")
                 }
             }
             if (price) {
-                var amt by remember { mutableStateOf(s.amount.toPlainString()) }
+                var amt by remember { mutableStateOf(com.promoney.app.ui.components.editAmount(s.amount)) }
                 AlertDialog(onDismissRequest = { price = false }, title = { Text("New price") }, text = {
                     AmountField(amt, { amt = it }, s.currencyCode, minorUnits = r.ledger.minorUnits(s.currencyCode))
                 }, confirmButton = { TextButton(onClick = {

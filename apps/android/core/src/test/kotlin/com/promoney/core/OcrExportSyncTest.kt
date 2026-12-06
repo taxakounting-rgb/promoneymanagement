@@ -54,6 +54,14 @@ class OcrExportSyncTest {
         listOf(listOf(LocalDate.of(2026, 1, 2), "Groceries, \"weekly\"", BigDecimal("1250.50")), listOf(LocalDate.of(2026, 1, 3), "=HYPERLINK(x)", BigDecimal("-0.10"))))
 
     @Test
+    fun `stored 4-decimal amounts are shown with 2 decimals without rounding real digits`() {
+        assertEquals("1500.00", Table.cellText(BigDecimal("1500.0000")))
+        assertEquals("-0.10", Table.cellText(BigDecimal("-0.1000")))
+        assertEquals("12.00", Table.cellText(BigDecimal("12")))
+        assertEquals("0.1234", Table.cellText(BigDecimal("0.1234")))
+    }
+
+    @Test
     fun `csv keeps exact amounts and escapes`() {
         val csv = CsvWriter.write(table)
         assertTrue(csv.contains("2026-01-02,\"Groceries, \"\"weekly\"\"\",1250.50\r\n"))

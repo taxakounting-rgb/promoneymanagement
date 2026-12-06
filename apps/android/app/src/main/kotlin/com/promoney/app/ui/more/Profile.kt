@@ -1,6 +1,8 @@
 package com.promoney.app.ui.more
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,6 +24,8 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MarkEmailRead
+import androidx.compose.material.icons.filled.Policy
+import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Public
@@ -101,6 +105,9 @@ fun ProfileScreen(back: () -> Unit, go: (String) -> Unit = {}, signedOut: () -> 
         LoadContent(data.state, data.refresh, pad, data.refreshing) { (p, settings, codes) ->
             Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                 ProfileHeader(p, r.account.email)
+                if (p.emailVerifiedAt == null) VerifyEmailCard(r.account.email) {
+                    r.write({ toast(if (it == null) "Link sent. Open it on this phone to finish." else "Failed: $it") }) { r.auth.sendVerificationLink() }
+                }
 
                 GroupCard("Personal details") {
                     NavRow("Name", p.displayName?.takeIf { it.isNotBlank() } ?: "Add your name", Icons.Filled.Person, tint { blue(it) }) { editDetails = true }
@@ -133,15 +140,14 @@ fun ProfileScreen(back: () -> Unit, go: (String) -> Unit = {}, signedOut: () -> 
 
                 GroupCard("Sign-in and security") {
                     NavRow("Change password", "At least ${SignupValidator.PASSWORD_MIN} characters", Icons.Filled.Key, tint { violet(it) }) { changePassword = true }
-                    if (p.emailVerifiedAt == null) NavRow("Verify your email", "Optional. We send a link to ${r.account.email ?: "your email"}", Icons.Filled.MarkEmailRead, tint { green(it) }) {
-                        r.write({ toast(if (it == null) "Link sent. Open it on this phone to finish." else "Failed: $it") }) { r.auth.sendVerificationLink() }
-                    }
                     NavRow("App lock and devices", "PIN, fingerprint, signed-in devices", Icons.Filled.Lock, tint { blue(it) }, divider = false) { go(R.SECURITY) }
                 }
 
                 GroupCard("Your data") {
                     NavRow("Export transactions", "PDF, Excel or CSV", Icons.Filled.Download, tint { blue(it) }) { go(R.EXPORT) }
-                    NavRow("Data and privacy", "Full backup, delete account", Icons.Filled.Description, tint { amber(it) }, divider = false) { go(R.PRIVACY) }
+                    NavRow("Data and privacy", "Full backup, delete account", Icons.Filled.Description, tint { amber(it) }) { go(R.PRIVACY) }
+                    NavRow("Privacy Policy", null, Icons.Filled.Policy, tint { green(it) }) { go(R.PRIVACY_POLICY) }
+                    NavRow("Terms & Conditions", null, Icons.Filled.Gavel, tint { violet(it) }, divider = false) { go(R.TERMS) }
                 }
 
                 GroupCard(null) {
@@ -245,4 +251,27 @@ private fun SecretField(value: String, onChange: (String) -> Unit, label: String
         trailingIcon = { IconButton(onClick = { visible = !visible }) {
             Icon(if (visible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, if (visible) "Hide password" else "Show password")
         } })
+}
+
+/** Shown at the top of Profile only while the email is unverified; it disappears once the link is opened. */
+@Composable
+private fun VerifyEmailCard(email: String?, send: () -> Unit) {
+    val warn = LocalFinanceColors.current.warning
+    Row(
+        Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp))
+            .background(warn.copy(alpha = 0.12f))
+            .border(1.dp, warn.copy(alpha = 0.35f), androidx.compose.foundation.shape.RoundedCornerShape(20.dp))
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Filled.MarkEmailRead, null, tint = warn, modifier = Modifier.size(28.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Verify your email", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+            Text("We'll send a link to ${email ?: "your email"}. Open it on this phone to confirm.",
+                style = MaterialTheme.typography.bodySmall, color = LocalFinanceColors.current.muted)
+        }
+        Spacer(Modifier.width(8.dp))
+        androidx.compose.material3.FilledTonalButton(onClick = send) { Text("Verify") }
+    }
 }

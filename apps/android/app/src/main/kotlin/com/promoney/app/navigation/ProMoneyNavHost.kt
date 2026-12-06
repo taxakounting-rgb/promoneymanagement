@@ -187,7 +187,7 @@ class StartViewModel @Inject constructor(
         return if (profile != null && profile.onboardingCompletedAt == null) Routes.ONBOARDING else Routes.HOME
     }
 
-    fun markEmailVerified() = viewModelScope.launch { runCatching { auth.markEmailVerified() } }
+    fun markEmailVerified() = viewModelScope.launch { runCatching { auth.markEmailVerified() }.onSuccess { com.promoney.app.data.DataBus.changed() } }
     fun lockAccount() = viewModelScope.launch { auth.lockAccountOnDevice(); prefs.clear(); pins.clearPin() }
 }
 
@@ -198,6 +198,7 @@ fun ProMoneyRoot() {
     val palette by start.prefs.paletteFlow.collectAsState(initial = com.promoney.core.theme.Palettes.DEFAULT)
     val animationsOn by start.prefs.animationsFlow.collectAsState(initial = true)
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     // Respect the phone's "Remove animations" accessibility setting as well as the in-app toggle.
     val systemMotion = remember {
         android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
@@ -215,6 +216,17 @@ fun ProMoneyRoot() {
     val forced by start.requiredUpdate.collectAsState()
     // The animated launch splash plays once per app start, over the app while it loads underneath.
     var splashDone by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    // First launch: ask for notifications (Android 13+) and camera (receipt scan) right after the splash, once per install.
+    val permissionPrompt = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) { scope.launch { start.prefs.setPermissionsAsked() } }
+    LaunchedEffect(splashDone) {
+        if (!splashDone || start.prefs.permissionsAsked()) return@LaunchedEffect
+        val wanted = buildList {
+            if (android.os.Build.VERSION.SDK_INT >= 33) add(android.Manifest.permission.POST_NOTIFICATIONS)
+            add(android.Manifest.permission.CAMERA)
+        }.filter { androidx.core.content.ContextCompat.checkSelfPermission(context, it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
+        if (wanted.isEmpty()) start.prefs.setPermissionsAsked() else permissionPrompt.launch(wanted.toTypedArray())
+    }
     ProMoneyTheme(darkTheme = dark, paletteId = palette, motion = animationsOn && systemMotion) {
         Box(Modifier.fillMaxSize()) {
             val f = forced
@@ -248,7 +260,7 @@ fun ProMoneyNavHost(nav: NavHostController = rememberNavController(), start: Sta
         val obs = LifecycleEventObserver { _, e ->
             if (e == Lifecycle.Event.ON_STOP) backgroundedAt = System.currentTimeMillis()
             if (e == Lifecycle.Event.ON_START && backgroundedAt > 0 && System.currentTimeMillis() - backgroundedAt > 60_000) locked = true
-            if (e == Lifecycle.Event.ON_START) { SyncWorker.requestNow(context); com.promoney.app.data.DataBus.changed() }
+            if (e == Lifecycle.Event.ON_START) SyncWorker.requestNow(context)   // screens update only if the sync brings changes
         }
         lifecycle.addObserver(obs); onDispose { lifecycle.removeObserver(obs) }
     }
@@ -316,7 +328,7 @@ fun ProMoneyNavHost(nav: NavHostController = rememberNavController(), start: Sta
                 ) {
                     composable(Routes.WELCOME) { WelcomeSlides { scope.launch { start.prefs.setWelcomeSeen() }; nav.navigate(Routes.SIGNUP) { popUpTo(0) { inclusive = true } } } }
                     composable(Routes.SIGNUP) {
-                        SignupScreen(onSignedIn = { nav.navigate(Routes.ONBOARDING) { popUpTo(0) { inclusive = true } } }, onGoToLogin = { nav.navigate(Routes.LOGIN) })
+                        SignupScreen(onSignedIn = { nav.navigate(Routes.ONBOARDING) { popUpTo(0) { inclusive = true } } }, onGoToLogin = { nav.navigate(Routes.LOGIN) }, onLegal = { go(it) })
                     }
                     composable(Routes.LOGIN) { LoginScreen(onSignedIn = { goAfterAuth() }, onGoToSignup = { nav.navigate(Routes.SIGNUP) }, onForgot = { nav.navigate(Routes.FORGOT) }) }
                     composable(Routes.FORGOT) { ForgotPasswordScreen(onBack = { back() }) }
@@ -389,8 +401,10 @@ fun ProMoneyNavHost(nav: NavHostController = rememberNavController(), start: Sta
                     composable(R.SETTINGS) { SettingsScreen(::back, ::go) }
                     composable(R.SECURITY, deepLinks = listOf(navDeepLink { uriPattern = "promoney://security" })) { SecurityScreen(::back, ::signedOut) }
                     composable(R.PROFILE) { ProfileScreen(::back, ::go, ::signedOut) }
-                    composable(R.PRIVACY) { PrivacyScreen(::back) }
-                    composable(R.ABOUT) { AboutScreen(::back) }
+                    composable(R.PRIVACY) { PrivacyScreen(::back, ::signedOut) }
+                    composable(R.ABOUT) { AboutScreen(::back, ::go) }
+                    composable(R.PRIVACY_POLICY) { com.promoney.app.ui.more.PrivacyPolicyScreen(::back) }
+                    composable(R.TERMS) { com.promoney.app.ui.more.TermsScreen(::back) }
                     composable(R.DASHBOARD_LAYOUT) { com.promoney.app.ui.home.DashboardLayoutScreen(::back) }
                     composable(R.TAGS) { com.promoney.app.ui.txn.TagsScreen(::back, ::go) }
                     composable(R.SYNC) { SyncScreen(::back) }

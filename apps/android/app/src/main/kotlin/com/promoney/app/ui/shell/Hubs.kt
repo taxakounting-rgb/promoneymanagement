@@ -183,6 +183,9 @@ private fun ProfileCard(go: (String) -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text(name ?: "", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
                 Text(r.account.email ?: "Tap to edit your name and country", style = MaterialTheme.typography.bodySmall, color = LocalFinanceColors.current.muted)
+                val p = (profile.state as? Load.Ready)?.value
+                if (p != null && p.emailVerifiedAt == null)
+                    Text("Not verified", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = LocalFinanceColors.current.warning)
             }
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = LocalFinanceColors.current.muted)
         }
@@ -207,6 +210,6 @@ fun MoreHub(go: (String) -> Unit) = Hub("More", { ProfileCard(go) }, listOf(
         Entry("Settings", "Theme, currency, notifications, tags", Icons.Filled.Settings, R.SETTINGS) { blue(it) },
         Entry("Security", "PIN, biometrics, devices", Icons.Filled.Lock, R.SECURITY) { violet(it) },
         Entry("Data & Privacy", "Export your data, delete account", Icons.Filled.Description, R.PRIVACY) { amber(it) },
-        Entry("About", "Version and licences", Icons.Filled.Info, R.ABOUT) { blue(it) },
+        Entry("About", "Version, privacy policy, terms", Icons.Filled.Info, R.ABOUT) { blue(it) },
     ),
 ), go)

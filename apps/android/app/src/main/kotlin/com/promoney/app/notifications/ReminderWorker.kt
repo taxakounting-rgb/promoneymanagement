@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit
 /**
  * Daily on-device reminders (works with no push server): bills 7 days / 1 day
  * before and overdue, card and loan/EMI dues, budgets at 80 % / 100 %, savings
- * milestones. Respects per-type toggles (all OFF by default) and quiet hours;
+ * milestones. Respects per-type toggles (all ON by default) and quiet hours;
  * each reminder is posted once (keyed) and kept in the in-app notification centre.
  */
 @HiltWorker

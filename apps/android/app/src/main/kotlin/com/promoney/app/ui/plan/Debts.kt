@@ -165,7 +165,7 @@ private fun PaymentDialog(ccy: String, outstanding: BigDecimal, dismiss: () -> U
             DateField(date, { date = it })
             Picker("Paid from / into account", accounts.filter { it.currency == ccy && !it.archived }, accounts.firstOrNull { it.id == accountId }, { it.name },
                 { accountId = it.id }, noneLabel = "No account (cash outside ProMoney)", onNone = { accountId = null })
-            SwitchRow("Early settlement", early) { early = it; if (it) amount = outstanding.toPlainString() }
+            SwitchRow("Early settlement", early) { early = it; if (it) amount = com.promoney.app.ui.components.editAmount(outstanding) }
             TextInput(notes, { notes = it }, "Notes")
             Text("Payments go to interest first, then principal.", style = MaterialTheme.typography.bodySmall)
             ErrorMessage(error)
@@ -283,7 +283,7 @@ fun PayoffScreen(back: () -> Unit) {
                 item {
                     SectionCard("Monthly amount for debts") {
                         KeyMoney("Minimum payments", minTotal, currency)
-                        AmountField(budget.ifBlank { minTotal.toPlainString() }, { budget = it }, currency, "I can pay each month", minorUnits = r.ledger.minorUnits(currency))
+                        AmountField(budget.ifBlank { com.promoney.app.ui.components.editAmount(minTotal) }, { budget = it }, currency, "I can pay each month", minorUnits = r.ledger.minorUnits(currency))
                     }
                 }
                 val monthly = (budget.ifBlank { minTotal.toPlainString() }).replace(",", "").toBigDecimalOrNull() ?: minTotal

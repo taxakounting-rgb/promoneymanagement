@@ -72,7 +72,7 @@ fun NotificationsScreen(back: () -> Unit, open: (String) -> Unit) {
     }) { pad ->
         LoadContent(server.state, server.refresh, pad, server.refreshing) { remote ->
             ListBody {
-                if (local.isEmpty() && remote.isEmpty()) item { EmptyState("No notifications", "Turn on reminders in Settings › Notifications. Everything is off by default.") }
+                if (local.isEmpty() && remote.isEmpty()) item { EmptyState("No notifications", "Reminders for bills, budgets and payments will show up here. You can change them in Settings › Notifications.") }
                 items(local, key = { it.key }) { n ->
                     ListRow((if (n.readAt == null) "● " else "") + n.title, "${n.body} · ${ago(n.createdAt)}", {
                         scope.launch { r.notifications.markRead(n.key, System.currentTimeMillis()) }
@@ -120,7 +120,7 @@ fun SettingsScreen(back: () -> Unit, go: (String) -> Unit) {
                     Picker("Show totals in", codes, s?.reportingCurrency, { it }, { c -> r.write({ toast(if (it == null) "Saved" else "Failed: $it"); settings.refresh() }) { s?.let { st -> r.account.setReportingCurrency(st, c) } } })
                     Text("Foreign-currency amounts convert at the rate on each transaction's date.", style = MaterialTheme.typography.bodySmall)
                 }
-                SectionCard("Notifications (all off by default)") {
+                SectionCard("Notifications") {
                     Prefs.NotificationType.entries.forEach { t ->
                         SwitchRow(t.label, toggles[t] == true) { on ->
                             if (on && Build.VERSION.SDK_INT >= 33 && !Notifier.canPost(context)) permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
@@ -135,9 +135,6 @@ fun SettingsScreen(back: () -> Unit, go: (String) -> Unit) {
                     TextButton(onClick = {
                         context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     }) { Text("System notification settings") }
-                }
-                SectionCard("Data") {
-                    ListRow("Categories", "Add your own categories and subcategories", { go(com.promoney.app.ui.shell.R.CATEGORIES) })
                 }
             }
         }
@@ -205,11 +202,14 @@ fun PinSetupDialog(dismiss: () -> Unit, save: (String) -> Unit) {
 }
 
 @Composable
-fun PrivacyScreen(back: () -> Unit) {
+fun PrivacyScreen(back: () -> Unit, signedOut: () -> Unit = {}) {
     val r = repos()
     val toast = LocalToaster.current
     val data = rememberLoad { r.account.profile() to runCatching { r.account.exports() }.getOrDefault(emptyList()) }
     var confirm by remember { mutableStateOf(false) }
+    var confirmNow by remember { mutableStateOf(false) }
+    var typed by remember { mutableStateOf("") }
+    var deleting by remember { mutableStateOf(false) }
     ScreenScaffold("Data & privacy", onBack = back) { pad ->
         LoadContent(data.state, data.refresh, pad, data.refreshing) { (p, exports) ->
             ListBody {
@@ -229,7 +229,12 @@ fun PrivacyScreen(back: () -> Unit) {
                             OutlinedButton(onClick = { r.write({ toast(if (it == null) "Deletion cancelled" else "Failed: $it"); data.refresh() }) { r.account.cancelDeletion() } }) { Text("Cancel deletion") }
                         } else {
                             Text("Your data is kept for a 30-day recovery window, then permanently erased.")
-                            OutlinedButton(onClick = { confirm = true }) { Text("Delete my account", color = MaterialTheme.colorScheme.error) }
+                            OutlinedButton(onClick = { confirm = true }) { Text("Delete in 30 days", color = MaterialTheme.colorScheme.error) }
+                        }
+                        Text("Or erase your account and all of its data right now. This cannot be undone.", style = MaterialTheme.typography.bodySmall)
+                        androidx.compose.material3.Button(onClick = { typed = ""; confirmNow = true }, enabled = !deleting,
+                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError)) {
+                            Text(if (deleting) "Deleting..." else "Delete immediately")
                         }
                     }
                 }
@@ -240,19 +245,34 @@ fun PrivacyScreen(back: () -> Unit) {
         text = { Text("Everything is permanently erased after 30 days. Until then you can sign in and cancel.") },
         confirmButton = { TextButton(onClick = { confirm = false; r.write({ toast(if (it == null) "Deletion scheduled" else "Failed: $it"); data.refresh() }) { r.account.requestDeletion() } }) { Text("Delete") } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Keep account") } })
+    if (confirmNow) AlertDialog(onDismissRequest = { confirmNow = false }, title = { Text("Delete everything now?") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Your account, accounts, transactions, budgets and all other data are erased immediately. There is no recovery window.")
+            TextInput(typed, { typed = it }, "Type DELETE to confirm")
+        } },
+        confirmButton = { TextButton(enabled = typed.trim() == "DELETE", onClick = {
+            confirmNow = false; deleting = true
+            r.write({ err -> deleting = false; if (err == null) { toast("Account deleted"); signedOut() } else toast("Failed: $err") }) {
+                r.account.deleteAccountNow(); r.auth.signOut(); r.prefs.clear()
+            }
+        }) { Text("Delete now", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { confirmNow = false }) { Text("Cancel") } })
 }
 
 @Composable
-fun AboutScreen(back: () -> Unit) {
+fun AboutScreen(back: () -> Unit, go: (String) -> Unit = {}) {
     val context = LocalContext.current
     ScreenScaffold("About", onBack = back) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             com.promoney.app.ui.components.LogoMark(72.dp, float = true, modifier = Modifier.align(Alignment.CenterHorizontally))
             SectionCard("ProMoney Management") {
-                KeyValue("Version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
-                KeyValue("Server", Uri.parse(BuildConfig.SUPABASE_URL).host ?: "—")
+                KeyValue("Version", BuildConfig.VERSION_NAME)
                 Text("Personal finance tracker. Not a bank, lender, payment or investment service.", style = MaterialTheme.typography.bodySmall)
                 Text("Amounts are exact (no floating point). Insights marked Estimate are projections, not account balances.", style = MaterialTheme.typography.bodySmall)
+            }
+            SectionCard("Legal") {
+                ListRow("Privacy Policy", "What we collect and how it is used", { go(com.promoney.app.ui.shell.R.PRIVACY_POLICY) })
+                ListRow("Terms & Conditions", "Rules for using ProMoney", { go(com.promoney.app.ui.shell.R.TERMS) })
             }
             SectionCard("Open-source libraries") {
                 Text("Jetpack Compose, Material 3, Room, WorkManager, Hilt, supabase-kt, Ktor, kotlinx.serialization, Google ML Kit Text Recognition (Apache 2.0). Fonts: Inter and JetBrains Mono (SIL Open Font License 1.1).", style = MaterialTheme.typography.bodySmall)

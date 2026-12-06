@@ -122,9 +122,9 @@ fun ScanScreen(back: () -> Unit, continueToForm: (String) -> Unit) {
 @Composable
 private fun Review(r: ReceiptParser.Result, image: File?, next: (String) -> Unit) {
     var merchant by remember(r) { mutableStateOf(r.merchant.value ?: "") }
-    var total by remember(r) { mutableStateOf(r.total.value?.toPlainString() ?: "") }
+    var total by remember(r) { mutableStateOf(com.promoney.app.ui.components.editAmount(r.total.value)) }
     var date by remember(r) { mutableStateOf(r.date.value?.toString() ?: LocalDate.now().toString()) }
-    var tax by remember(r) { mutableStateOf(r.tax.value?.toPlainString() ?: "") }
+    var tax by remember(r) { mutableStateOf(com.promoney.app.ui.components.editAmount(r.tax.value)) }
     var currency by remember(r) { mutableStateOf(r.currency.value ?: "PKR") }
     var keep by remember { mutableStateOf(true) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

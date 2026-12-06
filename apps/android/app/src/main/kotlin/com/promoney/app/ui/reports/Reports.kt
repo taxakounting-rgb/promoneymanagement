@@ -1,5 +1,7 @@
 package com.promoney.app.ui.reports
 
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -78,7 +80,7 @@ private fun rememberParams(): Triple<ReportsRepository.Params, @Composable () ->
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(Modifier.weight(1f)) { TextInput(currency, { currency = it.uppercase().take(3) }, "Currency") }
-                Box(Modifier.weight(2f)) { Picker("Account (statements)", accounts, accounts.firstOrNull { it.id == accountId }, { it.name }, { accountId = it.id }, noneLabel = "First account", onNone = { accountId = null }) }
+                Box(Modifier.weight(2f)) { Picker("Account (statements)", accounts, accounts.firstOrNull { it.id == accountId }, { it.name }, { accountId = it.id }, noneLabel = "All accounts", onNone = { accountId = null }) }
             }
         }
     }
@@ -151,25 +153,54 @@ fun ExportScreen(back: () -> Unit) {
     val context = LocalContext.current
     val toast = LocalToaster.current
     val (params, controls, _) = rememberParams()
-    var kind by rememberSaveable { mutableStateOf<ReportsRepository.Kind?>(ReportsRepository.Kind.CASH_FLOW) }
+    var kind by rememberSaveable { mutableStateOf<ReportsRepository.Kind?>(ReportsRepository.Kind.STATEMENT) }
+    var format by rememberSaveable { mutableStateOf(Exporter.Format.PDF) }
     var busy by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf<java.io.File?>(null) }
+    val baseName = (kind?.title ?: "ProMoney reports").replace(Regex("[^A-Za-z0-9]+"), "_").trim('_')
+
+    suspend fun build(): java.io.File {
+        val tables = if (kind != null) listOf(r.reports.build(kind!!, params))
+                     else ReportsRepository.Kind.entries.mapNotNull { k -> runCatching { r.reports.build(k, params) }.getOrNull() }
+        return Exporter.export(context, tables, format, baseName)
+    }
+    // Android 8–9: the system "Save as" dialog picks the place.
+    val saveAs = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument(format.mime)) { uri ->
+        val f = pending; pending = null
+        if (uri != null && f != null) runCatching { Exporter.copyTo(context, f, uri) }
+            .onSuccess { toast("Saved ${f.name}") }.onFailure { toast("Could not save the file") }
+    }
+
     ScreenScaffold("Export", onBack = back) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Picker("Report", ReportsRepository.Kind.entries, kind, { it.title }, { kind = it }, noneLabel = "All reports (one file)", onNone = { kind = null })
             controls()
-            Text("Figures are written exactly as stored (no rounding beyond your currency's decimals).", style = MaterialTheme.typography.bodySmall)
-            Exporter.Format.entries.forEach { f ->
-                OutlinedButton(onClick = {
+            Text("File type", style = MaterialTheme.typography.labelLarge)
+            Chips(Exporter.Format.entries, format, { if (it == Exporter.Format.XLSX) "Excel" else it.name }) { format = it }
+            Text("Amounts are written as stored, with 2 decimals.", style = MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                androidx.compose.material3.Button(onClick = {
                     busy = true
                     r.write({ e -> busy = false; if (e != null) toast("Export failed: $e") }) {
-                        val tables = if (kind != null) listOf(r.reports.build(kind!!, params))
-                                     else ReportsRepository.Kind.entries.mapNotNull { k -> runCatching { r.reports.build(k, params) }.getOrNull() }
-                        val file = Exporter.export(context, tables, f, kind?.title ?: "ProMoney_reports")
-                        Exporter.share(context, file, f)
+                        val file = build()
+                        val uri = Exporter.saveToDownloads(context, file, format)
+                        if (uri != null) { toast("Saved to Downloads/ProMoney"); Exporter.open(context, uri, format) }
+                        else { pending = file; saveAs.launch(file.name) }
                     }
-                }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Export ${f.name}") }
+                }, enabled = !busy, modifier = Modifier.weight(1f).height(52.dp)) {
+                    androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Download, null)
+                    Text("  Download")
+                }
+                OutlinedButton(onClick = {
+                    busy = true
+                    r.write({ e -> busy = false; if (e != null) toast("Export failed: $e") }) { Exporter.share(context, build(), format) }
+                }, enabled = !busy, modifier = Modifier.weight(1f).height(52.dp)) {
+                    androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Share, null)
+                    Text("  Share")
+                }
             }
-            if (busy) Text("Preparing…")
+            if (busy) Text("Preparing…", style = MaterialTheme.typography.bodySmall)
         }
     }
 }

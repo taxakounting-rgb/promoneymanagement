@@ -18,7 +18,7 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.EventNote
-import androidx.compose.material.icons.automirrored.filled.CompareArrows
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -95,14 +95,17 @@ fun DashboardScreen(go: (String) -> Unit) {
     val profile = rememberLoad { r.account.profile() to r.account.settings() }
     val reporting = (profile.state as? Load.Ready)?.value?.second?.reportingCurrency ?: (profile.state as? Load.Ready)?.value?.first?.defaultCurrency ?: "PKR"
     val month = LocalDate.now()
-    val extras = rememberLoad(reporting, recent.size) {
+    // Last good figures: a failed or in-flight reload never blanks a card (the budget card used to vanish).
+    var lastExtras by remember { mutableStateOf<Extras?>(null) }
+    val extras = rememberLoad(reporting) {
+        val prev = lastExtras
         Extras(
             flow = r.insights.monthTotals(reporting, month),
-            netWorth = runCatching { r.account.netWorth(reporting) }.getOrNull(),
-            cards = runCatching { r.planning.cardSummaries() }.getOrDefault(emptyList()),
-            budget = runCatching { r.planning.budgets().firstOrNull { it.status == "active" }?.let { r.planning.budgetView(it) } }.getOrNull(),
-            health = runCatching { r.insights.healthScore(reporting) }.getOrNull(),
-        )
+            netWorth = runCatching { r.account.netWorth(reporting) }.getOrElse { prev?.netWorth },
+            cards = runCatching { r.planning.cardSummaries() }.getOrElse { prev?.cards ?: emptyList() },
+            budget = runCatching { r.planning.budgets().firstOrNull { it.status == "active" }?.let { r.planning.budgetView(it) } }.getOrElse { prev?.budget },
+            health = runCatching { r.insights.healthScore(reporting) }.getOrElse { prev?.health },
+        ).also { lastExtras = it }
     }
     val p = (profile.state as? Load.Ready)?.value?.first
     val cachedName by r.account.profileName.collectAsState(initial = null)
@@ -143,7 +146,7 @@ fun DashboardScreen(go: (String) -> Unit) {
                     item { EmptyState("Let’s set up your money", "Add your first account to start tracking.", "Add account") { go(R.ACCOUNT_NEW) } }
                     return@LazyColumn
                 }
-                val ex = (extras.state as? Load.Ready)?.value
+                val ex = (extras.state as? Load.Ready)?.value ?: lastExtras
                 item(key = "hero") { BalanceHero(accts, reporting, ex) { go(R.ACCOUNTS) } }
                 item(key = "actions") { QuickActions(go) }
                 item(key = "last-header") { com.promoney.app.ui.components.SectionHeader("Last Transactions", "See all") { go(R.TXNS) } }
@@ -270,12 +273,12 @@ private fun HeroStat(icon: androidx.compose.ui.graphics.vector.ImageVector, labe
     }
 }
 
-/** Shortcuts to real app features: Transfer · Savings goals · Budgets · Bills. */
+/** Shortcuts to real app features: Accounts · Savings goals · Budgets · Bills. */
 @Composable
 internal fun QuickActions(go: (String) -> Unit) {
     data class A(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val tint: com.promoney.app.ui.theme.Tint, val route: String, val spoken: String = label)
     val actions = listOf(
-        A("Transfer", Icons.AutoMirrored.Filled.CompareArrows, com.promoney.app.ui.theme.tint { blue(it) }, R.transfer()),
+        A("Accounts", Icons.Filled.AccountBalance, com.promoney.app.ui.theme.tint { blue(it) }, R.ACCOUNTS),
         A("Goals", Icons.Filled.Savings, com.promoney.app.ui.theme.tint { green(it) }, R.SAVINGS, "Savings goals"),
         A("Budgets", Icons.Filled.PieChart, com.promoney.app.ui.theme.tint { amber(it) }, R.BUDGETS),
         A("Bills", Icons.Filled.EventNote, com.promoney.app.ui.theme.tint { pink(it) }, R.BILLS),

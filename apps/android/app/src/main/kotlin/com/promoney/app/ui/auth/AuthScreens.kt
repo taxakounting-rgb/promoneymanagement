@@ -65,7 +65,7 @@ private fun PasswordField(value: String, onChange: (String) -> Unit, label: Stri
 
 /** v3 signup: full name, email, password. One form, then straight into onboarding. */
 @Composable
-fun SignupScreen(onSignedIn: () -> Unit, onGoToLogin: () -> Unit, vm: AuthViewModel = hiltViewModel()) {
+fun SignupScreen(onSignedIn: () -> Unit, onGoToLogin: () -> Unit, onLegal: (String) -> Unit = {}, vm: AuthViewModel = hiltViewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
     var name by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
@@ -92,6 +92,12 @@ fun SignupScreen(onSignedIn: () -> Unit, onGoToLogin: () -> Unit, vm: AuthViewMo
         ErrorMessage(state.errorCode)
         if (state.confirmationRequired) Text(stringResource(R.string.auth_confirm_required), color = LocalFinanceColors.current.warning)
         PrimaryButton(stringResource(R.string.auth_sign_up), state.loading, onClick = { focus.clearFocus(); vm.signUp(name, email, password) })
+        Text("By creating an account you agree to the Terms & Conditions and the Privacy Policy.",
+            style = androidx.compose.material3.MaterialTheme.typography.bodySmall, color = LocalFinanceColors.current.muted)
+        androidx.compose.foundation.layout.Row {
+            TextButton(onClick = { onLegal(com.promoney.app.ui.shell.R.TERMS) }) { Text("Terms & Conditions") }
+            TextButton(onClick = { onLegal(com.promoney.app.ui.shell.R.PRIVACY_POLICY) }) { Text("Privacy Policy") }
+        }
         TextButton(onClick = onGoToLogin) { Text(stringResource(R.string.auth_have_account)) }
     }
 }

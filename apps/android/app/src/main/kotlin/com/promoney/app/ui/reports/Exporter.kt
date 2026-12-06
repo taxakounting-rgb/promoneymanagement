@@ -31,6 +31,41 @@ object Exporter {
         return file
     }
 
+    /**
+     * Saves [file] to the phone's Downloads folder (Android 10+, no permission needed) and returns its Uri.
+     * Returns null on older Android; the screen then asks where to save with the system "Save as" dialog.
+     */
+    fun saveToDownloads(c: Context, file: File, format: Format): android.net.Uri? {
+        if (android.os.Build.VERSION.SDK_INT < 29) return null
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, file.name)
+            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, format.mime)
+            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/ProMoney")
+            put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val resolver = c.contentResolver
+        val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IllegalStateException("save_failed")
+        try {
+            resolver.openOutputStream(uri)!!.use { out -> file.inputStream().use { it.copyTo(out) } }
+            values.clear(); values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+        } catch (e: Exception) { resolver.delete(uri, null, null); throw e }
+        return uri
+    }
+
+    /** Copies [file] to a location the user picked ("Save as"). */
+    fun copyTo(c: Context, file: File, target: android.net.Uri) {
+        c.contentResolver.openOutputStream(target)!!.use { out -> file.inputStream().use { it.copyTo(out) } }
+    }
+
+    /** Opens a saved file in a viewer app, if one is installed. */
+    fun open(c: Context, uri: android.net.Uri, format: Format) {
+        runCatching {
+            c.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, format.mime)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
     fun share(c: Context, file: File, format: Format) {
         val uri = FileProvider.getUriForFile(c, "${c.packageName}.files", file)
         val send = Intent(Intent.ACTION_SEND).setType(format.mime).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

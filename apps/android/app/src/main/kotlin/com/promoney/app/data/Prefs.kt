@@ -47,12 +47,13 @@ class Prefs @Inject constructor(@ApplicationContext private val context: Context
     private val biometric = booleanPreferencesKey("biometric")
     private val verifyDismissed = booleanPreferencesKey("verify_dismissed")
     private val welcomeSeen = booleanPreferencesKey("welcome_seen")
+    private val permissionsAsked = booleanPreferencesKey("permissions_asked")
     private val profileName = stringPreferencesKey("profile_name")
 
     val notificationToggles: Flow<Map<NotificationType, Boolean>> =
-        context.store.data.map { p -> NotificationType.entries.associateWith { p[k(it)] ?: false } }
+        context.store.data.map { p -> NotificationType.entries.associateWith { p[k(it)] ?: true } }
     suspend fun setNotification(t: NotificationType, on: Boolean) = context.store.edit { it[k(t)] = on }
-    suspend fun isOn(t: NotificationType) = context.store.data.first()[k(t)] ?: false
+    suspend fun isOn(t: NotificationType) = context.store.data.first()[k(t)] ?: true
 
     /** dark (default) · light · system */
     val themeFlow: Flow<String> = context.store.data.map { it[theme] ?: "dark" }
@@ -95,6 +96,10 @@ class Prefs @Inject constructor(@ApplicationContext private val context: Context
     val welcomeSeenFlow: Flow<Boolean> = context.store.data.map { it[welcomeSeen] ?: false }
     suspend fun setWelcomeSeen() = context.store.edit { it[welcomeSeen] = true }
 
+    /** The first-launch permission prompt (notifications, camera) is shown once per install. */
+    suspend fun permissionsAsked(): Boolean = context.store.data.first()[permissionsAsked] ?: false
+    suspend fun setPermissionsAsked() = context.store.edit { it[permissionsAsked] = true }
+
     /** Last known display name, so the greeting and More › profile never fall back to a placeholder (cleared on sign-out). */
     val profileNameFlow: Flow<String?> = context.store.data.map { it[profileName] }
     suspend fun setProfileName(v: String?) = context.store.edit { if (v.isNullOrBlank()) it.remove(profileName) else it[profileName] = v }
@@ -105,8 +110,8 @@ class Prefs @Inject constructor(@ApplicationContext private val context: Context
     /** Clears everything except the install id and the welcome flag. */
     suspend fun clear() = context.store.edit { p ->
         // Device-level look & feel survives sign-out; everything account-related is wiped.
-        val id = p[installId]; val seen = p[welcomeSeen]; val pal = p[palette]; val anim = p[animations]; val layout = p[dashboardLayout]
-        p.clear(); id?.let { p[installId] = it }; seen?.let { p[welcomeSeen] = it }
+        val id = p[installId]; val seen = p[welcomeSeen]; val asked = p[permissionsAsked]; val pal = p[palette]; val anim = p[animations]; val layout = p[dashboardLayout]
+        p.clear(); id?.let { p[installId] = it }; seen?.let { p[welcomeSeen] = it }; asked?.let { p[permissionsAsked] = it }
         pal?.let { p[palette] = it }; anim?.let { p[animations] = it }; layout?.let { p[dashboardLayout] = it }
     }
 }

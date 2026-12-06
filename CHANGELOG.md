@@ -2,6 +2,19 @@
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased] — Android app (full feature set)
+### Changed — Android app 0.5.0 (versionCode 6)
+- **Amounts show 2 decimals:** edit forms (transactions, refunds, bills, subscriptions, savings, cards, budgets, debts, receipt scan) and every report/export cell now show `1500.00` instead of the stored `1500.0000`. Values with real extra precision (for example FX rates) are kept as they are.
+- **No more refresh spinner after every change:** after a save or a sync the screens swap the new data in silently; the spinner only shows for a manual pull-to-refresh. Returning to the app starts a sync but no longer reloads every screen.
+- **Home budget no longer disappears:** the budget, net worth, cards and health cards keep their last value while they reload or if a reload fails (offline).
+- **Quick actions:** Transfer replaced by Accounts on Home. The New transaction screen is Expense / Income only (card payments still use transfers from the account and card screens).
+- **Export:** "All accounts" statement (date, account, description, category, type, currency, amount); new **Download** button saves the file to Downloads/ProMoney (Android 10+, file picker on older phones) next to **Share**.
+- **Account deletion:** new **Delete immediately** option (type DELETE to confirm) next to the 30-day scheduled deletion. Backed by the new `public.delete_account_now()` (migration `20261201001800`), which only acts on `auth.uid()`, hands shared households (and shared budgets) to the next member, moves the user's share of other members' expenses to the payer, and cascades everything else. `private.tg_row_meta` now lets only that trusted server operation change `created_by`. New pgTAP file `090_delete_account_now.test.sql` (14/14); all 10 files pass.
+- **Notifications on by default**; the Settings "Data" section was removed (Categories stays in Profile and More).
+- **About:** shows the version name only; the server row was removed. Links to the new in-app **Privacy Policy** and **Terms & Conditions** (also in Profile and on the sign-up screen). The texts need a legal review before a store release.
+- **First launch:** right after the splash the app asks once for notifications (Android 13+) and camera (receipt scan).
+- **Email verification:** More shows "Not verified" under the email; Profile shows a "Verify your email" card at the top until the email is verified.
+- **Smoother and faster:** the splash plays in about 2.2 s (tap to skip); cards animate in only when a screen opens, not while scrolling, so lists scroll without stutter.
+
 ### Changed — Android app 0.4.1 (versionCode 5)
 - **Logo colours everywhere:** the Midnight theme now uses the wallet logo's blues (navy #00188D, royal #0144EF, bright #0897FF, cyan #00ABFC) instead of indigo/violet. This covers the dark and light schemes, the balance/plan/button gradients, the welcome cards, the scan line, shadows and icon tiles. Every colour still passes WCAG AA.
 - **App icon and logo:** the launcher icon is the wallet logo on white (with a themed-icon layer). The in-app logo, the hero-card mark and the notification icon use the same logo; the old shield mark was removed.

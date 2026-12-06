@@ -22,6 +22,7 @@
 | pgTAP: sync protocol | `060_sync.test.sql` | ✅ 12/12 |
 | pgTAP: v3 signup bootstrap, onboarding wizard, optional email verification | `070_onboarding.test.sql` | ✅ 27/27 |
 | pgTAP: FX direct / inverse / triangulated / stale / **no rate** (recursion regression) | `080_fx_rates.test.sql` | ✅ 9/9 |
+| pgTAP: immediate account deletion (own account only, households handed over, splits still add up) | `090_delete_account_now.test.sql` | ✅ 14/14 |
 | One-paste setup SQL matches migrations and applies cleanly | `node backend/supabase/scripts/build-setup-sql.mjs --check` | ✅ |
 | Sync commit-order under real concurrency | `scripts/sync-commit-order-check.sh` | ✅ |
 | TS reference engine unit tests | `node --test shared/financial-specs/reference/reference.test.ts` | ✅ 8/8 |

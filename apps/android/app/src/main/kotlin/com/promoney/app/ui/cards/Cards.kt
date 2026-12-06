@@ -164,7 +164,7 @@ private fun PlanRow(p: InstallmentPlanDto, ccy: String, open: () -> Unit) = List
 private fun EditCardDialog(c: com.promoney.app.data.remote.CreditCardDto, ccy: String, dismiss: () -> Unit,
                            save: (BigDecimal, Int, Int?, BigDecimal?, BigDecimal?) -> Unit) {
     val r = repos()
-    var limit by remember { mutableStateOf(c.creditLimit.toPlainString()) }
+    var limit by remember { mutableStateOf(com.promoney.app.ui.components.editAmount(c.creditLimit)) }
     var day by remember { mutableStateOf(c.statementDay.toString()) }
     var due by remember { mutableStateOf((c.paymentDueDays ?: 20).toString()) }
     var apr by remember { mutableStateOf(c.interestRateApr?.toPlainString() ?: "") }
@@ -248,7 +248,7 @@ fun EmiDetailScreen(id: String, back: () -> Unit) {
                 }
             }
             if (settle) {
-                var amt by remember { mutableStateOf(remainingPrincipal.toPlainString()) }
+                var amt by remember { mutableStateOf(com.promoney.app.ui.components.editAmount(remainingPrincipal)) }
                 AlertDialog(onDismissRequest = { settle = false }, title = { Text("Settle early") }, text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Pay the remaining principal (plus any bank fee). Future markup is cancelled. Then record the payment as a card payment.")

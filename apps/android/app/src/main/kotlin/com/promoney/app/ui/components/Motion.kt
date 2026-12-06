@@ -31,12 +31,30 @@ import java.math.RoundingMode
 @Composable
 fun Modifier.motionSize(): Modifier = if (LocalMotion.current) this.animateContentSize(spring(stiffness = Spring.StiffnessMediumLow)) else this
 
-/** Fades and lifts content in the first time it appears (no-op when motion is off). */
+/**
+ * When each screen (navigation entry) first showed animated content. Only content that appears in
+ * that first moment animates in; rows that come into view later while scrolling are shown at once,
+ * so scrolling never stutters on fade/slide animations.
+ */
+private object ScreenClock {
+    private val starts = java.util.WeakHashMap<Any, Long>()
+    const val WINDOW_MS = 600L
+    fun shouldAnimate(owner: Any): Boolean {
+        val now = android.os.SystemClock.uptimeMillis()
+        val start = synchronized(starts) { starts.getOrPut(owner) { now } }
+        return now - start < WINDOW_MS
+    }
+}
+
+/** Fades and lifts content in when a screen opens (no-op when motion is off, and for rows scrolled into view later). */
 @Composable
 fun EnterAnimated(content: @Composable () -> Unit) {
     if (!LocalMotion.current) { content(); return }
+    val owner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    val animate = remember(owner) { ScreenClock.shouldAnimate(owner) }
+    if (!animate) { content(); return }
     val state = remember { MutableTransitionState(false).apply { targetState = true } }
-    AnimatedVisibility(state, enter = fadeIn(tween(350)) + slideInVertically(tween(350, easing = FastOutSlowInEasing)) { it / 8 }) { content() }
+    AnimatedVisibility(state, enter = fadeIn(tween(280)) + slideInVertically(tween(280, easing = FastOutSlowInEasing)) { it / 10 }) { content() }
 }
 
 /**

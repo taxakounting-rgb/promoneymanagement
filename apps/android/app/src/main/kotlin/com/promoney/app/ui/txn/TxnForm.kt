@@ -108,7 +108,7 @@ fun TxnFormScreen(back: () -> Unit, initialKind: String = "expense", editId: Str
         if (accountId == null) accountId = accounts.firstOrNull { !it.archived && !it.isLiability }?.id ?: accounts.first().id
         if (editId != null) r.ledger.transaction(editId).let { flow ->
             flow.firstOrNull()?.let { t ->
-                kind = t.kind; accountId = t.accountId; amount = t.amount; date = t.txnDate; categoryId = t.categoryId
+                kind = t.kind; accountId = t.accountId; amount = com.promoney.app.ui.components.editAmount(t.amount, r.ledger.minorUnits(t.currencyCode)); date = t.txnDate; categoryId = t.categoryId
                 description = t.description ?: ""; notes = t.notes ?: ""; method = t.paymentMethod
             }
         }
@@ -121,7 +121,7 @@ fun TxnFormScreen(back: () -> Unit, initialKind: String = "expense", editId: Str
     }
     LaunchedEffect(refundOf) {
         if (refundOf != null) r.ledger.transaction(refundOf).firstOrNull()?.let { o ->
-            amount = o.amount; categoryId = o.categoryId; description = "Refund: " + (o.description ?: ""); accountId = o.accountId
+            amount = com.promoney.app.ui.components.editAmount(o.amount, r.ledger.minorUnits(o.currencyCode)); categoryId = o.categoryId; description = "Refund: " + (o.description ?: ""); accountId = o.accountId
         }
     }
 
@@ -169,11 +169,11 @@ fun TxnFormScreen(back: () -> Unit, initialKind: String = "expense", editId: Str
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             if (ocrJson != null) Text("Scanned receipt — check every field before saving.", color = LocalFinanceColors.current.warning)
             if (editId == null && refundOf == null) {
-                com.promoney.app.ui.components.SegmentedControl(listOf("Expense", "Income", "Transfer"), if (kind == "income") 1 else 0) { i ->
+                // Expense (default) or Income. Transfers between accounts live on the account screens, not here.
+                com.promoney.app.ui.components.SegmentedControl(listOf("Expense", "Income"), if (kind == "income") 1 else 0) { i ->
                     when (i) {
                         0 -> if (kind != "expense") { kind = "expense"; categoryId = null }
                         1 -> if (kind != "income") { kind = "income"; categoryId = null }
-                        2 -> go?.let { back(); it(com.promoney.app.ui.shell.R.transfer()) }
                     }
                 }
             }

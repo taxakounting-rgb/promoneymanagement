@@ -180,9 +180,9 @@ private fun MoveDialog(kind: String, ccy: String, dismiss: () -> Unit, save: (Bi
 private fun EditGoalDialog(g: SavingsGoalDto, dismiss: () -> Unit, save: (String, BigDecimal, LocalDate?, BigDecimal?, String) -> Unit) {
     val r = repos()
     var name by remember { mutableStateOf(g.name) }
-    var target by remember { mutableStateOf(g.targetAmount.toPlainString()) }
+    var target by remember { mutableStateOf(com.promoney.app.ui.components.editAmount(g.targetAmount)) }
     var date by remember { mutableStateOf(g.targetDate?.let(LocalDate::parse)) }
-    var monthly by remember { mutableStateOf(g.monthlyTarget?.toPlainString() ?: "") }
+    var monthly by remember { mutableStateOf(com.promoney.app.ui.components.editAmount(g.monthlyTarget)) }
     var status by remember { mutableStateOf(g.status) }
     var error by remember { mutableStateOf<String?>(null) }
     val minor = r.ledger.minorUnits(g.currencyCode)

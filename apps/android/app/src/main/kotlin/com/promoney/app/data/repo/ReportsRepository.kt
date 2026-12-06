@@ -61,12 +61,20 @@ class ReportsRepository @Inject constructor(
             })
         }
         Kind.STATEMENT -> {
-            val acct = p.accountId?.let { ledger.accountsNow().firstOrNull { a -> a.id == it } } ?: ledger.accountsNow().first()
+            // One account, or every account (the default) with an Account column; amounts are in each account's currency.
+            val all = ledger.accountsNow()
+            val acct = p.accountId?.let { id -> all.firstOrNull { it.id == id } }
+            val names = all.associate { it.id to it.name }
+            val ccy = all.associate { it.id to it.currencyCode }
             val name = catName()
-            val t = ledger.transactionsBetween(p.from, p.to).filter { it.accountId == acct.id }.sortedBy { it.txnDate }
-            Table("Statement — ${acct.name}", listOf("Date", "Description", "Category", "Type", "Amount (${acct.currencyCode})"), t.map {
-                listOf(it.txnDate, it.description ?: "", if (it.kind.startsWith("transfer")) "Transfer" else name(it.categoryId), it.kind,
-                    it.signedAccountAmount())
+            val t = ledger.transactionsBetween(p.from, p.to).filter { acct == null || it.accountId == acct.id }
+                .sortedWith(compareBy<com.promoney.app.data.local.TxnEntity> { it.txnDate }.thenBy { it.createdAt ?: "" }.thenBy { it.id })
+            fun type(k: String) = when (k) { "transfer_in", "transfer_out" -> "Transfer"; "adjustment_in", "adjustment_out" -> "Adjustment"; else -> k.replaceFirstChar { it.uppercase() } }
+            if (acct != null) Table("Statement — ${acct.name}", listOf("Date", "Description", "Category", "Type", "Amount (${acct.currencyCode})"), t.map {
+                listOf(it.txnDate, it.description ?: "", if (it.kind.startsWith("transfer")) "Transfer" else name(it.categoryId), type(it.kind), it.signedAccountAmount())
+            }) else Table("Statement — All accounts", listOf("Date", "Account", "Description", "Category", "Type", "Currency", "Amount"), t.map {
+                listOf(it.txnDate, names[it.accountId] ?: "", it.description ?: "", if (it.kind.startsWith("transfer")) "Transfer" else name(it.categoryId),
+                    type(it.kind), ccy[it.accountId] ?: it.currencyCode, it.signedAccountAmount())
             })
         }
         Kind.CARDS -> Table(kind.title, listOf("Card", "Currency", "Limit", "Outstanding", "Available", "Utilisation %"),

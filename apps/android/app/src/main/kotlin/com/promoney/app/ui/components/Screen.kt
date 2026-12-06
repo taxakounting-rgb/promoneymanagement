@@ -82,10 +82,14 @@ fun <T> rememberLoad(vararg keys: Any?, fetch: suspend () -> T): Loader<T> {
     val cacheKey = id + "|" + keys.joinToString("|")
     var state: Load<T> by remember(*keys) { mutableStateOf((LoadCache.get(cacheKey) as Load<T>?) ?: Load.Loading) }
     var tick by remember(*keys) { mutableIntStateOf(0) }
+    var handledTick by remember(*keys) { mutableIntStateOf(0) }
     var refreshing by remember(*keys) { mutableStateOf(false) }
     val version by com.promoney.app.data.DataBus.version.collectAsState()
     LaunchedEffect(tick, version, *keys) {
-        if (state !is Load.Ready) state = Load.Loading else refreshing = true
+        // Only a pull-to-refresh shows the spinner; updates after a save or sync swap the data in silently.
+        val manual = tick != handledTick
+        handledTick = tick
+        if (state !is Load.Ready) state = Load.Loading else if (manual) refreshing = true
         val next = load { fetch() }
         // A failed background reload (e.g. offline) keeps what is on screen.
         if (next is Load.Ready || state !is Load.Ready) state = next

@@ -56,7 +56,7 @@ import com.promoney.app.ui.theme.Jakarta
 /**
  * The animated launch splash (from the ProMoney splash design): the wallet "P" assembles from its
  * layers (body, top card, clasp with a click and a ring), a shine sweeps across it, the wordmark
- * wipes in, the tagline rises and a progress bar fills. It runs once per app start (about 3.5 s);
+ * wipes in, the tagline rises and a progress bar fills. It runs once per app start (about 2.2 s);
  * tap to skip. Light mode matches the design exactly; dark mode is the same animation on Midnight
  * black. With animations off it shows the finished frame briefly.
  */
@@ -65,7 +65,7 @@ fun BrandSplash(dark: Boolean, motion: Boolean, onDone: () -> Unit) {
     val total = 3500f
     val time = remember { Animatable(if (motion) 0f else total) }
     LaunchedEffect(Unit) {
-        if (motion) time.animateTo(total, tween(total.toInt(), easing = LinearEasing)) else kotlinx.coroutines.delay(700)
+        if (motion) time.animateTo(total, tween(2200, easing = LinearEasing)) else kotlinx.coroutines.delay(400)   // design timeline (3.5 s) played in 2.2 s
         onDone()
     }
     val t = time.value

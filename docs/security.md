@@ -25,5 +25,5 @@ The full threat model, auth design and controls are in [security/auth-design.md]
 
 ## Privacy operations
 * Audit log of sensitive actions (login, password change, device add/remove, export, deletion request…), 2-year retention; notifications 30 days.
-* Account deletion: 30-day recovery window (`request_account_deletion` / `cancel_account_deletion`), then hard erase (job: backlog PRIV-3).
+* Account deletion: 30-day recovery window (`request_account_deletion` / `cancel_account_deletion`), then hard erase (job: backlog PRIV-3); or immediately with `delete_account_now()` (security definer, scoped to `auth.uid()`; shared households are handed to the next member). Storage objects are removed by the purge job.
 * Data export (ZIP within 24 h): `/v1/reports/*` + `user_data_exports` (Phase 5).

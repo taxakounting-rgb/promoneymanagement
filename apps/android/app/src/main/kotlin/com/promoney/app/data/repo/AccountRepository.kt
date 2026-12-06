@@ -171,5 +171,7 @@ class AccountRepository @Inject constructor(
     suspend fun exports() = remote.list<ExportRequestDto>("user_data_exports", live = false, orderBy = "created_at", ascending = false)
     suspend fun requestDeletion(): String = remote.rpc("request_account_deletion").jsonPrimitive.content
     suspend fun cancelDeletion() { remote.rpc("cancel_account_deletion") }
+    /** Erases the signed-in account and all of its data right away (server function, scoped to auth.uid()). */
+    suspend fun deleteAccountNow() { remote.rpc("delete_account_now") }
 
 }
