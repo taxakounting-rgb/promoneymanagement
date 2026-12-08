@@ -156,13 +156,14 @@ object Exporter {
             }
         }
 
-        fun wrap(text: String, p: Paint, maxW: Float): List<String> {
+        fun wrap(text: String, p: Paint, width: Float): List<String> {
             if (text.isEmpty()) return listOf("")
+            val maxW = width.coerceAtLeast(1f)
             val lines = mutableListOf<String>()
             var cur = ""
             fun pushWord(word: String) {
                 var wd = word
-                while (p.measureText(wd) > maxW) {           // a single word longer than the column: break it
+                while (wd.length > 1 && p.measureText(wd) > maxW) {   // a single word longer than the column: break it
                     var n = wd.length
                     while (n > 1 && p.measureText(wd, 0, n) > maxW) n--
                     if (cur.isNotEmpty()) { lines += cur; cur = "" }
@@ -264,7 +265,13 @@ object Exporter {
                 headerRow(l)
                 if (l.cells.isEmpty()) { cv?.drawText("No records for this period.", m + padH, y + 14f, metaP); y += 22f }
                 l.cells.forEachIndexed { ri, row ->
-                    val wrapped = row.mapIndexed { i, t -> if (l.right[i]) listOf(t) else wrap(t, cellP, l.widths[i] - 2 * padH) }
+                    // A cell never grows taller than one page: very long text is cut with an ellipsis.
+                    val maxLines = ((bottom - (bandH + 26f) - 18f - 2 * padV) / lineH).toInt().coerceAtLeast(1)
+                    val wrapped = row.mapIndexed { i, t ->
+                        if (l.right[i]) listOf(t) else wrap(t, cellP, l.widths[i] - 2 * padH).let { ls ->
+                            if (ls.size <= maxLines) ls else ls.take(maxLines - 1) + (ls[maxLines - 1].dropLast(1) + "…")
+                        }
+                    }
                     val rowH = wrapped.maxOf { it.size } * lineH + 2 * padV
                     if (y + rowH > bottom) { newPage(); headerRow(l) }
                     if (ri % 2 == 1) cv?.drawRect(m, y, m + avail, y + rowH, zebra)

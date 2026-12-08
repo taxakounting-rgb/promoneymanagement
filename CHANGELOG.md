@@ -2,6 +2,13 @@
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased] — Android app (full feature set)
+### Fixed — Android app 0.6.1 (versionCode 9)
+- **PDF export:**
+  - Word wrapping cannot loop on a very narrow column.
+  - A single cell with extremely long text is cut with "…" instead of running over the page footer.
+- **Smoother toggles:** the sliding pill in segmented controls (Income/Expenses and similar) now moves in the layout phase, with no recomposition per frame. The Stats tab state uses primitive int state.
+- **Faster builds:** Gradle parallel execution is on (`org.gradle.parallel=true`).
+
 ### Changed — Android app 0.6.0 (versionCode 8)
 - **Welcome screen:**
   - Layout: it is designed for a 360 x 720 dp phone and scales with the screen, so small phones, large phones and tablets show the same proportions. The font-size setting is capped at 1.1x on this screen.

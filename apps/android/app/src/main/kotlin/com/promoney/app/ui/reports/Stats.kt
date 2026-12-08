@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -81,8 +82,8 @@ fun StatsScreen(go: (String) -> Unit) {
     val r = repos()
     val fc = LocalFinanceColors.current
     var period by rememberSaveable { mutableStateOf(StatsSeries.Period.WEEK) }
-    var chartTab by rememberSaveable { mutableStateOf(0) }     // 0 income, 1 expenses
-    var historyTab by rememberSaveable { mutableStateOf(0) }
+    var chartTab by rememberSaveable { mutableIntStateOf(0) }     // 0 income, 1 expenses
+    var historyTab by rememberSaveable { mutableIntStateOf(0) }
     var menu by remember { mutableStateOf(false) }
     val currencyLoad = rememberLoad { r.account.settings()?.reportingCurrency ?: r.account.profile()?.defaultCurrency ?: "PKR" }
     val currency = (currencyLoad.state as? Load.Ready)?.value ?: "PKR"

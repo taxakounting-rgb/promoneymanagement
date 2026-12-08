@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.promoney.app.ui.theme.LocalFinanceColors
@@ -103,7 +104,7 @@ fun SegmentedControl(options: List<String>, selected: Int, modifier: Modifier = 
     BoxWithConstraints(modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(50)).background(fc.surface2).padding(4.dp)) {
         val w = maxWidth / options.size
         val x by animateDpAsState(w * selected, if (motion) tween(220) else tween(0), label = "segment")
-        Box(Modifier.offset(x = x).width(w).fillMaxHeight().clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary))
+        Box(Modifier.offset { IntOffset(x.roundToPx(), 0) }.width(w).fillMaxHeight().clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary))
         Row(Modifier.fillMaxWidth().fillMaxHeight()) {
             options.forEachIndexed { i, label ->
                 val color by animateColorAsState(if (i == selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, tween(220), label = "segText")
