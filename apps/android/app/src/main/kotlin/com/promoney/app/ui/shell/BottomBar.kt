@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -40,27 +39,29 @@ import com.promoney.app.ui.components.pressable
 import com.promoney.app.ui.theme.ActionGradient
 import com.promoney.app.ui.theme.LocalFinanceColors
 
-/** Home | Stats | (+) | Plan | More — 72 dp, white, top border + shadow; the centre FAB opens "New transaction". */
+/**
+ * Home | Stats | (+) | Plan | More. The "+" (New transaction) sits inside the bar, in line with the
+ * tabs, so there is no raised button and no empty gap around it.
+ */
 @Composable
 fun ProMoneyBottomBar(route: String?, onTab: (String) -> Unit, onAdd: () -> Unit) {
     val fc = LocalFinanceColors.current
-    Box(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().shadow(16.dp, ambientColor = Color(0x220A5BFF), spotColor = Color(0x220A5BFF))
-            .background(MaterialTheme.colorScheme.surface).navigationBarsPadding()) {
-            HorizontalDivider(color = fc.border)
-            Row(Modifier.fillMaxWidth().height(72.dp), verticalAlignment = Alignment.CenterVertically) {
-                Tab("Home", Icons.Filled.Home, route == R.HOME) { onTab(R.HOME) }
-                Tab("Stats", Icons.Filled.InsertChart, route == R.STATS) { onTab(R.STATS) }
-                Box(Modifier.weight(1f))   // space under the FAB
-                Tab("Plan", Icons.Filled.PieChart, route == R.PLAN) { onTab(R.PLAN) }
-                Tab("More", Icons.Filled.GridView, route == R.MORE) { onTab(R.MORE) }
+    Column(Modifier.fillMaxWidth().shadow(16.dp, ambientColor = Color(0x220A5BFF), spotColor = Color(0x220A5BFF))
+        .background(MaterialTheme.colorScheme.surface).navigationBarsPadding()) {
+        HorizontalDivider(color = fc.border)
+        Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
+            Tab("Home", Icons.Filled.Home, route == R.HOME) { onTab(R.HOME) }
+            Tab("Stats", Icons.Filled.InsertChart, route == R.STATS) { onTab(R.STATS) }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(48.dp)
+                    .shadow(8.dp, CircleShape, ambientColor = Color(0x440A5BFF), spotColor = Color(0x660A5BFF))
+                    .clip(CircleShape).background(Brush.linearGradient(ActionGradient))
+                    .pressable(label = "New transaction", onClick = onAdd), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Add, "New transaction", tint = Color.White, modifier = Modifier.size(26.dp))
+                }
             }
-        }
-        Box(Modifier.align(Alignment.TopCenter).offset(y = (-20).dp).size(56.dp)
-            .shadow(14.dp, CircleShape, ambientColor = Color(0x660A5BFF), spotColor = Color(0x990A5BFF))
-            .clip(CircleShape).background(Brush.linearGradient(ActionGradient))
-            .pressable(label = "New transaction", onClick = onAdd), contentAlignment = Alignment.Center) {
-            Icon(Icons.Filled.Add, "New transaction", tint = Color.White, modifier = Modifier.size(28.dp))
+            Tab("Plan", Icons.Filled.PieChart, route == R.PLAN) { onTab(R.PLAN) }
+            Tab("More", Icons.Filled.GridView, route == R.MORE) { onTab(R.MORE) }
         }
     }
 }
@@ -68,9 +69,9 @@ fun ProMoneyBottomBar(route: String?, onTab: (String) -> Unit, onAdd: () -> Unit
 @Composable
 private fun androidx.compose.foundation.layout.RowScope.Tab(label: String, icon: ImageVector, active: Boolean, onClick: () -> Unit) {
     val color = if (active) MaterialTheme.colorScheme.primary else LocalFinanceColors.current.muted
-    Column(Modifier.weight(1f).fillMaxHeight().semantics { selected = active }.pressable(role = Role.Tab, onClick = onClick).padding(top = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.weight(1f).fillMaxHeight().semantics { selected = active }.pressable(role = Role.Tab, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center) {
         Icon(icon, null, tint = color, modifier = Modifier.size(24.dp))
-        Text(label, color = color, fontSize = 11.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
+        Text(label, color = color, fontSize = 11.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
     }
 }

@@ -2,7 +2,21 @@
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased] — Android app (full feature set)
-### Added — Android app (next)
+### Changed — Android app 0.6.0 (versionCode 8)
+- **Welcome screen:**
+  - Layout: it is designed for a 360 x 720 dp phone and scales with the screen, so small phones, large phones and tablets show the same proportions. The font-size setting is capped at 1.1x on this screen.
+  - Coins and cards: they float on a smooth sine wave read only in the draw phase, with no per-frame recomposition (fixes the coin stutter).
+  - Opening animation: staggered entry (cards rise in, coins pop, then headline, subtitle and button).
+  - Get Started animation (1 s): the button folds into a circle, the cards lift away and the coins scatter, then the circle expands into the sign-up background (`ui/lock/Welcome.kt`).
+- **Bottom bar:** the "+" button now sits inside the bar (48 dp gradient circle). The raised button and the empty space around it are gone.
+- **Display size:** app-wide font scale is capped at 1.3x so layouts do not break at the largest font sizes.
+- **PDF reports look like a bank statement:**
+  - Header and footer: a branded header (logo, report title, generated date and time) and a footer with the disclaimer, "Developed by AuraXperts" and "Page X of Y".
+  - Statement summary: Money in, Money out and Net boxes.
+  - Table: a repeated shaded header row, zebra rows, and descriptions and account names that wrap instead of being cut. Amounts are right-aligned with thousands separators, negatives are red, and dates show as dd MMM yyyy.
+  - Layout: smaller, simpler type, and landscape for wide tables.
+
+### Added — Android app 0.6.0
 - **"Developed by AuraXperts" signature:** a small one-colour AuraXperts wordmark (white in dark mode, black in light mode) at the bottom of the splash, the More page and About (`ui/components/Signature.kt`, `res/drawable-nodpi/auraxperts_signature.webp`; source logo in `shared/design-assets/auraxperts-logo.png`). About now scrolls.
 
 ### Fixed — Android app 0.5.1 (versionCode 7)

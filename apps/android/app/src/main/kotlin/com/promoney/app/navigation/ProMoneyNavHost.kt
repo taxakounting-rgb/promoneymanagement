@@ -227,6 +227,11 @@ fun ProMoneyRoot() {
         }.filter { androidx.core.content.ContextCompat.checkSelfPermission(context, it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
         if (wanted.isEmpty()) start.prefs.setPermissionsAsked() else permissionPrompt.launch(wanted.toTypedArray())
     }
+    // Any display size works, and text follows the phone's font size up to 130 %: beyond that,
+    // amounts and labels in fixed-width rows would wrap or clip, so larger settings are capped there.
+    val baseDensity = androidx.compose.ui.platform.LocalDensity.current
+    val density = remember(baseDensity) { androidx.compose.ui.unit.Density(baseDensity.density, baseDensity.fontScale.coerceAtMost(1.3f)) }
+    CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides density) {
     ProMoneyTheme(darkTheme = dark, paletteId = palette, motion = animationsOn && systemMotion) {
         Box(Modifier.fillMaxSize()) {
             val f = forced
@@ -236,6 +241,7 @@ fun ProMoneyRoot() {
                 com.promoney.app.ui.lock.BrandSplash(dark, animationsOn && systemMotion) { splashDone = true }
             }
         }
+    }
     }
 }
 
