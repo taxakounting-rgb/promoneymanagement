@@ -263,7 +263,7 @@ fun PrivacyScreen(back: () -> Unit, signedOut: () -> Unit = {}) {
 fun AboutScreen(back: () -> Unit, go: (String) -> Unit = {}) {
     val context = LocalContext.current
     ScreenScaffold("About", onBack = back) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             com.promoney.app.ui.components.LogoMark(72.dp, float = true, modifier = Modifier.align(Alignment.CenterHorizontally))
             SectionCard("ProMoney Management") {
                 KeyValue("Version", BuildConfig.VERSION_NAME)
@@ -278,6 +278,7 @@ fun AboutScreen(back: () -> Unit, go: (String) -> Unit = {}) {
                 Text("Jetpack Compose, Material 3, Room, WorkManager, Hilt, supabase-kt, Ktor, kotlinx.serialization, Google ML Kit Text Recognition (Apache 2.0). Fonts: Inter and JetBrains Mono (SIL Open Font License 1.1).", style = MaterialTheme.typography.bodySmall)
             }
             TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }) { Text("App permissions") }
+            com.promoney.app.ui.components.AuraXpertsSignature(Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp))
         }
     }
 }

@@ -105,6 +105,11 @@ fun BrandSplash(dark: Boolean, motion: Boolean, onDone: () -> Unit) {
                 drawRoundRect(Brush.horizontalGradient(listOf(Color(0xFF1E3A8A), Color(0xFF2563EB), Color(0xFF06B6D4)), endX = size.width),
                     size = Size(size.width * fill, size.height), cornerRadius = androidx.compose.ui.geometry.CornerRadius(9.dp.toPx()))
             })
+
+        // Maker's mark at the very bottom, fading in with the progress bar.
+        com.promoney.app.ui.components.AuraXpertsSignature(
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 36.dp).graphicsLayer { alpha = barIn },
+            dark = dark, height = 18.dp)
     }
 }
 

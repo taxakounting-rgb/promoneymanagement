@@ -82,7 +82,8 @@ import com.promoney.app.ui.components.ScreenScaffold
 private data class Entry(val title: String, val subtitle: String, val icon: ImageVector, val route: String, val tint: Tints.(Boolean) -> Tint)
 
 @Composable
-private fun Hub(title: String, header: @Composable () -> Unit, groups: List<Pair<String, List<Entry>>>, go: (String) -> Unit) {
+private fun Hub(title: String, header: @Composable () -> Unit, groups: List<Pair<String, List<Entry>>>, go: (String) -> Unit,
+                footer: (@Composable () -> Unit)? = null) {
     ScreenScaffold(title) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 120.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -92,6 +93,7 @@ private fun Hub(title: String, header: @Composable () -> Unit, groups: List<Pair
                     items.forEachIndexed { i, e -> NavRow(e.title, e.subtitle, e.icon, tint(e.tint), divider = i < items.lastIndex) { go(e.route) } }
                 }
             }
+            footer?.invoke()
         }
     }
 }
@@ -212,4 +214,6 @@ fun MoreHub(go: (String) -> Unit) = Hub("More", { ProfileCard(go) }, listOf(
         Entry("Data & Privacy", "Export your data, delete account", Icons.Filled.Description, R.PRIVACY) { amber(it) },
         Entry("About", "Version, privacy policy, terms", Icons.Filled.Info, R.ABOUT) { blue(it) },
     ),
-), go)
+), go, footer = {
+    com.promoney.app.ui.components.AuraXpertsSignature(Modifier.fillMaxWidth().padding(top = 8.dp))
+})

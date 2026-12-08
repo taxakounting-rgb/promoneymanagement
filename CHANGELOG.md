@@ -2,6 +2,9 @@
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased] — Android app (full feature set)
+### Added — Android app (next)
+- **"Developed by AuraXperts" signature:** a small one-colour AuraXperts wordmark (white in dark mode, black in light mode) at the bottom of the splash, the More page and About (`ui/components/Signature.kt`, `res/drawable-nodpi/auraxperts_signature.webp`; source logo in `shared/design-assets/auraxperts-logo.png`). About now scrolls.
+
 ### Fixed — Android app 0.5.1 (versionCode 7)
 - **Home budget showed "—" for 1–2 s when coming back from another page.** Home's last figures (budget, net worth, cards, health) and profile now stay in memory for the whole app run under a fixed key (`rememberStableLoad`), scoped to the signed-in account, so Home shows them at once even when it is rebuilt. The reload runs the five server calls side by side instead of one after another.
 
