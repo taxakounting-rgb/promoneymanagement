@@ -1,0 +1,30 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html { background: #0A1022; color: #E8EEFB; color-scheme: dark; }
+body { min-height: 100dvh; -webkit-font-smoothing: antialiased; font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
+:focus-visible { outline: 2px solid #2F6BFF; outline-offset: 2px; }
+.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+@layer components {
+  .card { @apply rounded-card border border-line bg-surface1 p-4 md:p-5; }
+  .label { @apply mb-1 block text-xs font-medium uppercase tracking-wide text-muted; }
+  .input { @apply min-h-[40px] w-full rounded-control border border-control bg-surface2 px-3 text-sm text-fg placeholder:text-muted; }
+  .btn { @apply inline-flex min-h-[40px] items-center justify-center gap-2 rounded-control px-4 text-sm font-medium transition-colors disabled:opacity-60; }
+  .btn-primary { @apply btn bg-brand text-white hover:bg-brand-dark; }
+  .btn-ghost { @apply btn border border-control text-fg hover:bg-surface2; }
+  .btn-danger { @apply btn bg-bad/90 text-white hover:bg-bad; }
+  .h1 { @apply text-2xl font-semibold text-fg; }
+  .h2 { @apply text-base font-semibold text-fg; }
+  .muted { @apply text-sm text-muted; }
+  .table { @apply w-full text-left text-sm; }
+  .table th { @apply border-b border-line px-3 py-2 text-xs font-medium uppercase tracking-wide text-muted; }
+  .table td { @apply border-b border-line/60 px-3 py-2 align-top text-fg2; }
+  .badge { @apply inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium; }
+  .badge-good { @apply badge bg-good/15 text-good; }
+  .badge-warn { @apply badge bg-warn/15 text-warn; }
+  .badge-bad { @apply badge bg-bad/15 text-bad; }
+  .badge-info { @apply badge bg-brand/20 text-[#9DB8FF]; }
+  .badge-muted { @apply badge bg-surface2 text-muted; }
+}
