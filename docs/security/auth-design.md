@@ -11,16 +11,16 @@
 | Leaked service-role key | Never shipped to any client; only Edge Functions/cron read it, from secrets | CI secret scan + bundle scan (§10) |
 | Replay / duplicate submissions | Client UUIDs, idempotent RPCs, `sync_queue` journal | `030`, `040` replays |
 | Silent tampering with history | No DELETE privilege; soft delete; append-only audit log | `001`, `010`, `030` |
-| Brute force / credential stuffing | Supabase Auth rate limits + Edge rate limiter + CAPTCHA on sign-up/reset (hCaptcha/Turnstile) | Phase 8 |
+| Brute force / credential stuffing | Supabase Auth rate limits + Edge rate limiter (D-10). **No CAPTCHA** (v3 direct signup); revisit only if abuse appears | Phase 8 |
 | SSRF via user webhooks | HTTPS only, DNS-resolved IP blocklist (RFC 1918, link-local, loopback, metadata), no redirects, 5 s timeout | Phase 7 tests |
 | PII leakage to AI provider | Only aggregated, anonymised totals; opt-in; no merchant names or notes | Phase 7 contract test |
 
 ## 2. Identity providers (Supabase Auth)
 | Method | Status | Notes |
 |---|---|---|
-| Email + password | v1 | Email confirmation **required** before first sign-in; password ≥ 10 chars, checked against the leaked-password list (Supabase setting) |
-| Password reset | v1 | Email OTP / magic link; resets revoke all other sessions |
-| Phone OTP | v1, if configured | Needs an SMS provider (Twilio / MessageBird / Vonage) and budget; disabled until set up |
+| Email + password | v1 | **Direct signup (v3):** full name + email + password ≥ 8 chars → signed in immediately, no confirmation gate (`enable_confirmations = false`). Optional verification banner → `mark_email_verified()` (D-16). Leaked-password check when on Supabase Pro |
+| Password reset | v1 | Emailed **link** only (no codes) → set new password; resets revoke all other sessions |
+| Phone / SMS OTP | **not offered (v3)** | No phone number is collected anywhere |
 | Google | v1 | OAuth client per platform (web, Android SHA-256, iOS bundle id) |
 | Sign in with Apple | v1, **mandatory on iOS** while Google is offered (App Store rule 4.8) | Services ID + key in Supabase |
 | MFA (TOTP) | v1.1 | Supabase MFA; required for data export and account deletion when enabled |
@@ -92,7 +92,7 @@ Every function: (1) verifies the JWT with Supabase (`auth.getUser(jwt)`), never 
 No admin UI in v1. Operational access goes through the Supabase dashboard with organisation SSO and MFA, plus least-privilege roles (read-only analyst vs. owner). Every manual production SQL change is a migration in Git. Support never needs user data access. If it ever does, it would be a time-boxed, logged, user-consented "support access" grant (backlog: v1.2).
 
 ## 6. API protections
-* **Rate limiting** (Edge Functions): 100 req/min per user and 10 req/min per IP when unauthenticated, as a sliding window in Upstash Redis (in-memory fallback in dev). Returns `429` + `Retry-After`. Supabase Auth's own limits cover the auth endpoints. *Needs an Upstash account* (D-10).
+* **Rate limiting** (Edge Functions): 100 req/min per user and 10 req/min per IP when unauthenticated, as a fixed-window counter in Postgres (`private.rate_limit_hit`, D-10). Returns `429` + `Retry-After`. Supabase Auth's own limits cover the auth endpoints. *Needs an Upstash account* (D-10).
 * **CORS:** Edge Functions allow only the environment's web origins (`https://app.promoney.pk`, preview `https://*-promoney.vercel.app` in staging only, `http://localhost:3000` in dev). Native apps don't send an `Origin`.
 * **Versioning:** `/functions/v1/v1/...`. Deprecated endpoints send `Deprecation` and `Sunset` headers. A breaking change bumps `app_config.min_supported_version`, which shows the blocking update screen on outdated clients.
 * **Transport:** TLS 1.2+ only (Supabase/Vercel); HSTS `max-age=63072000; includeSubDomains; preload` on the web app; CSP with nonces, `frame-ancestors 'none'`.
@@ -113,7 +113,7 @@ CVV, card PIN, banking passwords, full card numbers (last 4 only, `^[0-9]{4}$` c
 | Secret | Lives in | Never in |
 |---|---|---|
 | Supabase service-role key | Supabase Edge Function secrets, Vault (`cron_service_key`), GitHub Actions secret for migrations | Any client, `.env` committed, Vercel public env (`NEXT_PUBLIC_*`) |
-| OpenAI / Open Exchange Rates / Upstash / FCM / APNs keys | Supabase function secrets | Clients |
+| Groq / Gemini / Open Exchange Rates / Cloudinary / Resend / FCM / APNs / VAPID private keys | Supabase function secrets | Clients |
 | Android keystore, iOS certificates | GitHub Actions encrypted secrets / App Store Connect API key | Repository |
 
 CI runs `gitleaks` on every PR and scans built web bundles for `service_role` / JWT patterns (Phase 2 backlog item SEC-3).

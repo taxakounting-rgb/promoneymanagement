@@ -1,0 +1,2 @@
+# Test fixture: token_hash of a fake invitation for member@example.com, captured from a local test database. Not a secret.
+b07cb8c8a6625e4ad6dfdbd60875c8a0c6bd312a:apps/android/app/src/test/resources/rows/household_invitations.json:generic-api-key:1

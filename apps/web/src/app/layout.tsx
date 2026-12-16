@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: '#0A0F1E',
+  themeColor: '#0F0A2E',
   width: 'device-width',
   initialScale: 1,
   viewportFit: 'cover',
@@ -21,13 +21,13 @@ export const viewport: Viewport = {
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const [{ locale }, theme] = await Promise.all([getDictionary(), getTheme()]);
   return (
-    <html lang={locale} dir={locale === 'ur' ? 'rtl' : 'ltr'} data-theme={theme}>
+    <html lang={locale} dir="ltr" data-theme={theme}>
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
         <link
           rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Nastaliq+Urdu:wght@400;600&display=swap"
+          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
         />
       </head>
       <body className="bg-canvas font-sans text-fg">

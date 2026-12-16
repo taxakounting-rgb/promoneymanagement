@@ -4,11 +4,9 @@
 @tailwind utilities;
 
 html { background: var(--pm-bg-canvas); color: var(--pm-text-primary); }
-body { min-height: 100dvh; -webkit-font-smoothing: antialiased; }
-html[lang='ur'] body { font-family: 'Noto Nastaliq Urdu', 'Noto Naskh Arabic', serif; line-height: 2.1; }
-/* Nastaliq has tall ascenders/descenders: give labels room above their inputs. */
-html[lang='ur'] .label { margin-bottom: 0.75rem; line-height: 2.2; }
-.amount { font-variant-numeric: tabular-nums; unicode-bidi: isolate; direction: ltr; display: inline-block; }
+body { background: linear-gradient(160deg, var(--pm-bg-canvas) 0%, var(--pm-bg-gradient-end) 100%) fixed; }
+body { min-height: 100dvh; -webkit-font-smoothing: antialiased; font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
+.amount { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; unicode-bidi: isolate; direction: ltr; display: inline-block; }
 :focus-visible { outline: 2px solid var(--pm-focus-ring); outline-offset: 2px; }
 
 @layer components {

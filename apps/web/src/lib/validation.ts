@@ -29,3 +29,32 @@ export function isIsoDate(s: string): boolean {
 export function isUuid(s: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 }
+
+export const PASSWORD_MIN = 8;
+export const NAME_MAX = 100;
+
+export type SignupInput = { name: string; email: string; password: string };
+export type SignupError = 'invalid_name' | 'invalid_email' | 'weak_password';
+
+/**
+ * v3 direct signup: full name + email + password (8+). Nothing else —
+ * no phone, no currency, no captcha. Mirrors the Android/iOS validators.
+ */
+export function validateSignup(raw: { name?: unknown; email?: unknown; password?: unknown }):
+  { ok: true; value: SignupInput } | { ok: false; error: SignupError } {
+  const name = typeof raw.name === 'string' ? raw.name.trim().replace(/\s+/g, ' ') : '';
+  const email = typeof raw.email === 'string' ? raw.email.trim().toLowerCase() : '';
+  const password = typeof raw.password === 'string' ? raw.password : '';
+  if (name.length < 1 || name.length > NAME_MAX) return { ok: false, error: 'invalid_name' };
+  if (!isEmail(email)) return { ok: false, error: 'invalid_email' };
+  if ([...password].length < PASSWORD_MIN) return { ok: false, error: 'weak_password' };
+  return { ok: true, value: { name, email, password } };
+}
+
+/** Pragmatic address check (the auth server is the final authority). */
+export function isEmail(s: string): boolean {
+  return s.length <= 254 && /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(s);
+}
+
+export const ONBOARDING_ACCOUNT_TYPES = ['cash', 'bank_current', 'bank_savings', 'digital_wallet'] as const;
+export type OnboardingAccountType = (typeof ONBOARDING_ACCOUNT_TYPES)[number];

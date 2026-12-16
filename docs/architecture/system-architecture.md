@@ -1,5 +1,7 @@
 # System Architecture
 
+> v3.0: English only, direct signup, free-tier providers (Groq, Cloudinary, Resend). Overview: [../architecture.md](../architecture.md). As built in Phase 1, Android is `apps/android/core` (pure Kotlin) + `apps/android/app` (Compose), and iOS is `apps/ios/ProMoneyCore` (SPM) + `apps/ios/ProMoney` (SwiftUI); the finer module split below is the target as features grow.
+
 **Status:** v1.0 for approval · Related: [offline-sync-design](offline-sync-design.md), [auth-design](../security/auth-design.md), [calculation-spec](../../shared/financial-specs/calculation-spec.md), [ERD](../database/erd.md), [OpenAPI](../../shared/api-contracts/openapi.yaml)
 
 ## 1. Context
@@ -11,7 +13,7 @@ flowchart LR
     I[iOS app<br/>Swift + SwiftUI]
   end
   subgraph Supabase["Supabase project (per environment)"]
-    AUTH[Auth<br/>email · OTP · Google · Apple]
+    AUTH[Auth<br/>email+password · Google · Apple<br/>no SMS · no confirmation gate]
     REST[PostgREST<br/>/rest/v1 + RPC]
     RT[Realtime]
     EF[Edge Functions<br/>/functions/v1/v1/*]
@@ -22,13 +24,12 @@ flowchart LR
   end
   subgraph Third["Third parties (server-side only)"]
     FX[Open Exchange Rates]
-    LLM[OpenAI gpt-4o-mini<br/>aggregates only]
+    LLM[Groq Llama 3.1 70B / Gemini<br/>aggregates only]
     FCM[Firebase Cloud Messaging]
     APNS[Apple Push Notification service]
     WP[Web Push / VAPID]
-    SMTP[Email provider]
-    SMS[SMS provider]
-    REDIS[Upstash Redis<br/>rate limits]
+    SMTP[Resend<br/>SMTP + API]
+    CLD[Cloudinary<br/>receipts · avatars]
   end
   W & A & I -->|JWT + anon key, TLS| AUTH
   W & A & I --> REST
@@ -39,8 +40,8 @@ flowchart LR
   EF --> PG
   EF --> ST
   CRON -->|scheduled HTTP| EF
-  EF --> FX & LLM & FCM & APNS & WP & SMTP & REDIS
-  AUTH --> SMTP & SMS
+  EF --> FX & LLM & FCM & APNS & WP & SMTP & CLD
+  AUTH --> SMTP
   EF --> VAULT
 ```
 
@@ -66,7 +67,7 @@ flowchart LR
 | Edge Functions (`v1/*`) | Devices, sessions, invites, OCR (web), imports, reports, insights, webhooks, jobs | 📄 contract only (OpenAPI); built from Phase 2 |
 
 ### 3.2 Web (`apps/web`)
-Next.js 14+ App Router, TypeScript strict, Tailwind + shadcn/ui, TanStack Query, React Hook Form + Zod, next-intl (en / ur-RTL), Recharts, Workbox PWA.
+Next.js 14+ App Router, TypeScript strict, Tailwind + shadcn/ui, TanStack Query, React Hook Form + Zod, next-intl-ready English dictionary (v3: English only), Recharts, Workbox PWA.
 * **Rendering:** authenticated pages are server components that read through a cookie-bound Supabase client (`@supabase/ssr`). Interactive tables, forms and charts are client components backed by TanStack Query.
 * **Money:** the shared `Dec` module (`shared/financial-specs/reference/decimal.ts`) is imported via a workspace package `@promoney/finance`. Response JSON is parsed losslessly.
 * **Offline:** a service-worker cache for the app shell; an IndexedDB outbox (encrypted, §9 of the sync design).
@@ -76,7 +77,7 @@ Next.js 14+ App Router, TypeScript strict, Tailwind + shadcn/ui, TanStack Query,
 Kotlin, Jetpack Compose (Material 3), MVVM + Clean Architecture, Hilt, Coroutines/Flow, Room (+ SQLCipher), DataStore, WorkManager, BiometricPrompt, Keystore/EncryptedSharedPreferences, CameraX + ML Kit Text Recognition v2, FCM, Play In-App Updates.
 ```
 :app                      navigation host, DI graph, deep links
-:core:designsystem        tokens (generated ProMoneyTokens.kt), components, RTL, typography
+:core:designsystem        tokens (generated ProMoneyTokens.kt), components, typography
 :core:finance             BigDecimal port of the calculation spec + vector tests
 :core:database            Room entities/DAOs, migrations, SQLCipher
 :core:network             Supabase client, lossless decimal serializers, error mapping
@@ -92,7 +93,7 @@ Swift 5.10+/6, SwiftUI, MVVM with `@Observable`, async/await, SwiftData (iOS 17+
 ```
 ProMoney (app target)        App, scenes, navigation, deep links, BG task registration
 Packages/
-  DesignSystem               generated ProMoneyTokens.swift, components, RTL
+  DesignSystem               generated ProMoneyTokens.swift, components
   FinanceKit                 Decimal port of the calculation spec + vector tests (no UIKit/SwiftUI)
   Persistence                SwiftData models, outbox, migrations
   Networking                 Supabase client, lossless Decimal decoding, error mapping
@@ -124,7 +125,7 @@ The client calls `create_transfer(p_id, bank, card, amount, date, p_purpose => '
 Cron (every 5 min) → `v1/jobs/dispatch-reminders` → selects due `reminders`, honours each user's quiet hours and per-category preferences, and sends via FCM/APNs/Web Push to non-revoked devices. It logs each send to `notification_log`, removes tokens that answer 410/`Unregistered`, and attaches a deep link (`promoney://bills/{id}`, `https://app.promoney.pk/bills/{id}`).
 
 ### 4.4 Monthly AI summary
-Cron (1st of the month) → for opted-in users, build an **aggregate payload** (category totals, month-over-month deltas, budget utilisation, savings rate; no merchant names, notes or identifiers) → OpenAI → store in `ai_insights` (`generator = 'llm'`, `label = 'insight'`) with the input hash. If the call fails, the rules-based summary is used. The call never blocks any user action.
+Cron (1st of the month) → for opted-in users, build an **aggregate payload** (category totals, month-over-month deltas, budget utilisation, savings rate; no merchant names, notes or identifiers) → Groq (Gemini fallback) → store in `ai_insights` (`generator = 'llm'`, `label = 'insight'`) with the input hash. If the call fails, the rules-based summary is used. The call never blocks any user action.
 
 ## 5. Environments
 | | dev | staging | production |

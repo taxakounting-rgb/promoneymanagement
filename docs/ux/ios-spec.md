@@ -1,5 +1,7 @@
 # iOS UI/UX Specification
 
+> **Brief v3.0 overrides:** English only (Urdu/RTL notes below are deferred, D-21) · direct signup = full name + email + password, no phone/OTP/CAPTCHA, optional dismissible verification banner · 4-step onboarding (currency → first account → monthly budget, skippable → done) · indigo-violet-cyan tokens (`shared/design-tokens`).
+
 **Status:** v1.0 for approval · Stack: Swift, SwiftUI, `@Observable` MVVM, SwiftData · Deployment target **iOS 17** (SwiftData) · iPhone + iPad · Tokens: `shared/design-tokens/dist/ProMoneyTokens.swift` (generated).
 
 ## 1. Platform conventions we follow
@@ -11,14 +13,14 @@
 * **Dynamic Type** through accessibility XXXL: amount hero text scales with `@ScaledMetric`, and layouts switch to vertical stacks at accessibility sizes (`ViewThatFits`).
 * VoiceOver: amounts read as currency ("4,500 Pakistani rupees, expense"), charts get `accessibilityChartDescriptor` (Audio Graphs), rows combine children (`.accessibilityElement(children: .combine)`).
 * Reduce Motion (`@Environment(\.accessibilityReduceMotion)`) disables matched-geometry and count-up effects; Increase Contrast maps to the high-contrast token palette.
-* Urdu: `.environment(\.layoutDirection, .rightToLeft)` driven by app language (`Locale` + `Bundle` localisation); Noto Nastaliq bundled via `UIAppFonts`; amounts forced LTR with Unicode isolates.
+* Language: English only in v3. SwiftUI string literals are `LocalizedStringKey`s, so Xcode String Catalogs can extract them when a language is added.
 
 ## 2. Screen inventory
 Same functional set as Android ([android-spec §3](android-spec.md)), mapped to iOS idioms:
 
 | Group | Screens (SwiftUI views) |
 |---|---|
-| Entry | Launch screen · Onboarding (`TabView(.page)`, 3 pages) · Sign in (email, **Sign in with Apple** first, Google, phone OTP) · Registration · OTP · Lock screen (Face ID / Touch ID / PIN) · Force update |
+| Entry | Launch screen · Sign up (full name, email, password; Sign in with Apple / Google optional) · Sign in · Forgot password (email link) · Set new password (from the link) · Onboarding wizard (4 steps) · App lock (Face ID / Touch ID / PIN) · Force update |
 | Home | Dashboard (`ScrollView` of cards; Edit mode to reorder/hide widgets) |
 | Transactions | List (sectioned by day) · Add expense / income / transfer (sheet) · Detail (FX breakdown, receipt, history) · Duplicate review |
 | Money | Accounts · Account detail & reconcile · Credit cards · Card detail · Card statement · EMI plans · EMI detail · Pay card |
@@ -41,10 +43,10 @@ View (SwiftUI) ── observes ──> @Observable ScreenModel (state enum: load
    → Repository (SwiftData ModelContext = source of truth) ⇄ SyncEngine (outbox, BGTasks)
                                                           ⇄ SupabaseClient (async/await)
 ```
-Previews cover each state × light/dark × LTR/RTL × Dynamic Type XXXL.
+Previews cover each state × light/dark × Dynamic Type XXXL.
 
 ## 5. Privacy manifest & capabilities
-`PrivacyInfo.xcprivacy` declares: Financial Info, Contact Info (email, phone), Identifiers (user id), Photos (only when the user picks a receipt) — all **linked to the user, not used for tracking**. Required-reason APIs: `UserDefaults` (CA92.1), file timestamps (C617.1), system boot time (35F9.1 if used by dependencies). Capabilities: Sign in with Apple, Push Notifications, Background Modes (remote notifications, background fetch), Associated Domains, Keychain Sharing (app group, for a future widget), Face ID usage string ("Unlock ProMoney with Face ID").
+`PrivacyInfo.xcprivacy` declares: Financial Info, Contact Info (name, email), Identifiers (user id), Photos (only when the user picks a receipt) — all **linked to the user, not used for tracking**. Required-reason APIs: `UserDefaults` (CA92.1), file timestamps (C617.1), system boot time (35F9.1 if used by dependencies). Capabilities: Sign in with Apple, Push Notifications, Background Modes (remote notifications, background fetch), Associated Domains, Keychain Sharing (app group, for a future widget), Face ID usage string ("Unlock ProMoney with Face ID").
 
 ## 6. Exports
 Like Android: server-rendered via `v1/reports/*` by default, saved with `fileExporter` / `ShareLink`. On-device fallback for offline use: `ImageRenderer`/`UIGraphicsPDFRenderer` for PDF and CSV via plain text; XLSX only server-side (D-12).
