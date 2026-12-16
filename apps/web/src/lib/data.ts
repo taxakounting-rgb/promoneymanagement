@@ -32,7 +32,7 @@ export const getCurrencies = cache(async (): Promise<Map<string, CurrencyMeta>> 
 export const getProfile = cache(async () => {
   const supabase = await createClient();
   const [{ data: profile }, { data: settings }] = await Promise.all([
-    supabase.from('profiles').select('display_name, default_currency, language, version').maybeSingle(),
+    supabase.from('profiles').select('display_name, default_currency, timezone, onboarding_completed_at, email_verified_at, version').maybeSingle(),
     supabase.from('user_settings').select('id, reporting_currency, version').maybeSingle(),
   ]);
   return { profile, settings };
