@@ -12,7 +12,7 @@
 ## 2. Current status (verified in this repository)
 | Suite | Command | Result (last run) |
 |---|---|---|
-| Migrations apply to a fresh DB (PG 16 + Supabase shim) | `backend/supabase/scripts/test-local.sh --migrate-only` | ✅ 15/15 migrations |
+| Migrations apply to a fresh DB (PG 16 + Supabase shim) | `backend/supabase/scripts/test-local.sh --migrate-only` | ✅ 16/16 migrations |
 | pgTAP: schema conventions | `001_schema.test.sql` | ✅ 13/13 |
 | pgTAP: RLS isolation | `010_rls_isolation.test.sql` | ✅ 16/16 |
 | pgTAP: household privacy & roles | `020_households.test.sql` | ✅ 16/16 |
@@ -20,13 +20,26 @@
 | pgTAP: debts & loans | `040_debts.test.sql` | ✅ 17/17 |
 | pgTAP: rounding & amortisation | `050_rounding_amortization.test.sql` | ✅ 14/14 |
 | pgTAP: sync protocol | `060_sync.test.sql` | ✅ 12/12 |
+| pgTAP: v3 signup bootstrap, onboarding wizard, optional email verification | `070_onboarding.test.sql` | ✅ 27/27 |
+| pgTAP: FX direct / inverse / triangulated / stale / **no rate** (recursion regression) | `080_fx_rates.test.sql` | ✅ 9/9 |
+| pgTAP: immediate account deletion (own account only, households handed over, splits still add up) | `090_delete_account_now.test.sql` | ✅ 14/14 |
+| One-paste setup SQL matches migrations and applies cleanly | `node backend/supabase/scripts/build-setup-sql.mjs --check` | ✅ |
 | Sync commit-order under real concurrency | `scripts/sync-commit-order-check.sh` | ✅ |
 | TS reference engine unit tests | `node --test shared/financial-specs/reference/reference.test.ts` | ✅ 8/8 |
 | Cross-engine parity SQL ⇄ TS | `node testing/cross-engine/amortization-parity.mjs` | ✅ 13/13 vectors, 723 rows identical |
-| Design-token contrast gate | `node shared/design-tokens/build.mjs --check` | ✅ 99/99 pairs |
-| OpenAPI structural check (refs, operationIds) | see CI | ✅ (full Redocly lint not yet run) |
+| Design-token contrast gate | `node shared/design-tokens/build.mjs --check` | ✅ 111/111 pairs |
+| Web unit tests (money, validation, **shared signup vectors**) | `cd apps/web && npm test` | ✅ 8/8 |
+| Web typecheck + production build | `npm run typecheck && npm run build` | ✅ |
+| Web signup → 4-step onboarding (Chromium, stubbed Supabase API) | `testing/e2e/run-onboarding-e2e.sh` (CI: `web.yml › e2e-onboarding`) | ✅ signup has only name/email/password; redirect to wizard; precision error; one RPC with exact strings `"1250.50"`/`"900"` |
+| Android `core` (validation, money, amortisation vs 723 SQL rows, health score vectors, debts, payoff, budgets, recurrence, OCR parser, CSV/XLSX, outbox rules, dashboard layout, stats series) | `cd apps/android && ./gradlew -p core test` | ✅ 38/38 |
+| Android row contract (every DTO decodes real rows from the migrated DB; exact money; card payment is a transfer) | `./gradlew :app:testDebugUnitTest --tests '*RowContractTest'` | ✅ 4/4 |
+| Android sync engine (Robolectric + Room + mocked PostgREST: idempotent push, backoff, parked money conflicts, merge, pull vs pending) | `./gradlew :app:testDebugUnitTest --tests '*SyncEngineTest'` | ✅ 5/5 (Robolectric jars come from the Google Maven Central mirror set in `app/build.gradle.kts`) |
+| Android `:app` build + lint + minified release | `./gradlew :app:assembleDebug :app:lintDebug :app:assembleRelease` | ✅ |
+| iOS `ProMoneyCore` (same vectors and rules) | `swift test --package-path apps/ios/ProMoneyCore` (CI, Linux + macOS) | ⏳ first run in GitHub Actions |
+| iOS app simulator build | `xcodegen generate && xcodebuild … build` (CI) | ⏳ first run in GitHub Actions |
+| OpenAPI lint | `npx @redocly/cli lint shared/api-contracts/openapi.yaml` | ✅ valid (warnings only) |
 
-**Not yet verified:** the cron migration on a real Supabase project (pg_cron/pg_net aren't in the CI shim); storage policies against real Supabase Storage (tested against an equivalent shim table); everything in apps/.
+**Not yet verified:** the cron migration on a real Supabase project (pg_cron/pg_net aren't in the CI shim); storage policies against real Supabase Storage (tested against an equivalent shim table); the web app against a real Supabase project; Android `:app` and everything Swift (no Android SDK / Swift toolchain where Phase 1 was authored — CI compiles them).
 
 ## 3. Test pyramid per layer
 ### 3.1 Backend (Supabase)
@@ -82,6 +95,9 @@
 | Currency conversion preserves originals, uses historical rate | `030` FX row + net worth with dated rate + stale flag | — |
 | Health score matches formula | vectors (TS) | Kotlin/Swift vectors |
 | OCR result never auto-saved | DB check `transaction_id is null or ocr_status <> 'extracted'` (schema) | OCR review UI tests |
+| **v3:** signup needs no phone, SMS or email verification | `070` profile created from name+email only, `phone` null, onboarding usable while `email_verified_at` is null; `config.toml` `enable_confirmations = false` | shared signup vectors on web ✅ / Android ✅ / iOS ⏳; web wizard E2E ✅ (stubbed API) |
+| **v3:** password reset sends an email **link** (not a code) | Supabase template keeps `{{ .ConfirmationURL }}` (setup.md §1.2) | web `resetPasswordForEmail(redirectTo)`, Android/iOS `redirect …?next=reset` → set-password screen; E2E against dev project (C-2) |
+| **v3:** onboarding commits atomically, exactly once, with exact amounts | `070` validation rollback, idempotent retry, precision rejection | `OnboardingWizard` state-machine tests (Kotlin ✅, Swift ⏳) |
 
 ## 5. Sync & offline test matrix
 Offline create → reconnect → exactly one row · kill after send, before ack → resend is a no-op · kill mid-pull → page replayed · disjoint-field concurrent edit → merged · same financial field → `sync_conflicts` + UI prompt · edit vs server delete · 24 h stale edit · household join (backfill) / leave (purge) · 10k-row initial sync performance · clock skew ±24 h.

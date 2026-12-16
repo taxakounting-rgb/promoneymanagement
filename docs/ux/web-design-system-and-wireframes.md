@@ -1,12 +1,14 @@
 # Web UI/UX — Design System & Key-Screen Wireframes
 
+> **Brief v3.0 overrides:** English only (Urdu/RTL notes below are deferred, D-21) · direct signup = full name + email + password, no phone/OTP/CAPTCHA, optional dismissible verification banner · 4-step onboarding (currency → first account → monthly budget, skippable → done) · indigo-violet-cyan tokens (`shared/design-tokens`).
+
 **Status:** v1.0 for approval · Tokens: [`shared/design-tokens/tokens.json`](../../shared/design-tokens/tokens.json) → `dist/tokens.css` (generated; build fails if any of the 99 declared contrast pairs drop below WCAG AA).
 
 ## 1. Design principles
 1. **Numbers first, calm chrome.** Amounts use tabular numerals, right-aligned in tables, and are never truncated. Colour reinforces meaning but is never the only signal (sign, icon and label always accompany it).
 2. **Actual vs estimate is unmistakable.** Actual figures use solid text. Estimates and insights use the `estimate` violet, a dotted underline and an "Estimate" chip, and they never sit in balance positions.
 3. **One primary action per screen.** "Add transaction" is always reachable: the FAB on mobile web, the header button on desktop, and keyboard shortcut `N`.
-4. **Bilingual by design.** Every layout is checked in English (LTR) and Urdu (RTL, Nastaliq at 1.6× line height).
+4. **i18n-ready.** v3 ships English only; every string lives in the dictionary, so another language can be added without touching components.
 
 ## 2. Tokens in use
 | Token group | Values (dark) | Usage rules |
@@ -17,7 +19,7 @@
 | Radius | sm 6 · md 10 · **lg 16 (cards)** · xl 24 · pill | |
 | Spacing | 4-pt scale (`--pm-space-1..16`) | Card padding 16 (mobile) / 24 (desktop) |
 | Motion | 200–300 ms, `cubic-bezier(0.4,0,0.2,1)`; 0 ms under `prefers-reduced-motion` | No animated count-ups of balances under reduced motion |
-| Type | Inter (Latin), Noto Nastaliq Urdu (Urdu); scale display 32 / headline 24 / title 18 / body 16 / small 14 / caption 12; `amountHero` 36 tabular | `font-variant-numeric: tabular-nums` on every amount |
+| Type | Inter (UI), JetBrains Mono (amounts, account numbers — tabular); scale display 32 / headline 24 / title 18 / body 16 / small 14 / caption 12; `amountHero` 36 tabular | `font-variant-numeric: tabular-nums` on every amount |
 
 Themes are Dark (default), Light, System and High-contrast, set through `data-theme` / `data-contrast` on `<html>`. The choice is persisted in `user_settings.theme` and applied server-side to avoid a flash.
 
@@ -44,7 +46,7 @@ Accessibility: Radix primitives (focus trap, ARIA), visible 2 px `focus.ring` ou
 |---|---|---|---|
 | 1 | `/` | Landing (public, SSR, SEO) | — |
 | 2 | `/signup`, `/verify` | Registration + email verification | invalid, sent, expired link |
-| 3 | `/login` | Login (email, Google, Apple, phone OTP) | error, locked/rate-limited |
+| 3 | `/login` | Login (email + password, Google, Apple) | error, locked/rate-limited |
 | 4 | `/forgot-password`, `/reset` | Password recovery | sent, expired |
 | 5 | `/onboarding` | 5-step wizard | resume where left |
 | 6 | `/dashboard` | Dashboard | skeleton, empty (new user), partial (missing FX rate) |
@@ -158,7 +160,7 @@ Transfers render in the neutral `transfer` colour without a +/− sign, and foot
 ### 6.5 Debts planner
 Tabs: **I owe · Owed to me · Payoff plan**. The plan compares **Snowball vs Avalanche** in a two-column card: debt-free month, total interest and payoff order. The section is labelled with an *Estimate* chip, with an "Extra per month" slider (step = currency minor unit × 100).
 
-### 6.6 Urdu / RTL example (dashboard KPI)
+### 6.6 Urdu / RTL example (dashboard KPI) — deferred (v3: English only)
 ```
 ┌──────────────────────┐
 │            کل مالیت │   ← Nastaliq, right-aligned, 1.6× line height

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ProMoney Management API
-  version: 1.0.0-phase1
+  version: 1.1.0-phase1
   summary: Shared backend contract for the ProMoney web, Android and iOS clients.
   description: |
     Three surfaces, one Supabase project per environment:
@@ -260,6 +260,46 @@ paths:
             schema: { type: object, required: [p_token], properties: { p_token: { type: string } } }
       responses:
         '200': { description: Household id, content: { application/json: { schema: { type: string, format: uuid } } } }
+        default: { $ref: '#/components/responses/Error' }
+  /rest/v1/rpc/complete_onboarding:
+    post:
+      tags: [onboarding]
+      summary: Commit the 4-step onboarding wizard atomically (currency, first account, optional monthly budget)
+      description: |
+        Called once after direct signup by web, Android and iOS. SECURITY INVOKER (RLS applies).
+        Idempotent: once onboarding is complete, repeated calls create nothing and return
+        `already_completed: true`. Amounts are decimal strings; finer than the currency's ISO
+        minor units is rejected (PM422 amount_precision_exceeded), never rounded.
+      operationId: completeOnboarding
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CompleteOnboardingRequest' }
+      responses:
+        '200':
+          description: Completed (or already completed)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  already_completed: { type: boolean }
+                  account_id: { type: [string, 'null'], format: uuid }
+                  budget_id: { type: [string, 'null'], format: uuid }
+                  completed_at: { type: string, format: date-time }
+        default: { $ref: '#/components/responses/Error' }
+  /rest/v1/rpc/mark_email_verified:
+    post:
+      tags: [onboarding]
+      summary: Stamp profiles.email_verified_at (optional verification — never required)
+      description: |
+        Succeeds only when the caller's session was created from the emailed sign-in link or
+        Google/Apple within the last 15 minutes (JWT `amr` claim); otherwise PM403
+        `email_link_session_required`. Clients cannot write the column directly.
+      operationId: markEmailVerified
+      responses:
+        '200': { description: Verification time, content: { application/json: { schema: { type: string, format: date-time } } } }
         default: { $ref: '#/components/responses/Error' }
   /rest/v1/rpc/request_account_deletion:
     post:
@@ -527,10 +567,104 @@ paths:
                   update_message: { type: string }
                   store_url: { type: string }
 
+  # ---------------- v3 server jobs (service role / pg_cron only; never called by clients) ----------------
+  /functions/v1/v1/currency-refresh:
+    post:
+      tags: [jobs]
+      summary: Daily FX refresh from Open Exchange Rates into exchange_rates (historical rows kept)
+      description: |
+        Invoked by pg_cron once a day (free tier = 1,000 calls/month; one call per day uses ~31).
+        On provider failure the last known rate stays in use and clients show a staleness warning.
+      operationId: currencyRefresh
+      x-status: planned
+      x-caller: pg_cron (service role)
+      security: [{ serviceRole: [] }]
+      responses:
+        '200': { description: 'Rates stored for the day: { date, base, count }' }
+        '502': { description: Provider unavailable; previous rates kept }
+  /functions/v1/v1/send-notification:
+    post:
+      tags: [jobs]
+      summary: Dispatch a push (FCM for Android, APNs for iOS, Web Push/VAPID for web)
+      description: Respects per-type toggles and quiet hours in user_settings; logs to notification_log (30-day retention). Payload carries a deep link.
+      operationId: sendNotification
+      x-status: planned
+      x-caller: database triggers / pg_cron (service role)
+      security: [{ serviceRole: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, type, title, body]
+              properties:
+                user_id: { type: string, format: uuid }
+                type: { type: string, enum: [bill_due_7d, bill_due_1d, bill_overdue, budget_80, budget_100, card_due, loan_due, unusual_spending, savings_50, savings_100, security_new_device, monthly_summary] }
+                title: { type: string, maxLength: 120 }
+                body: { type: string, maxLength: 500 }
+                deep_link: { type: string, example: 'promoney://bills/6f1c…' }
+      responses:
+        '202': { description: Queued for delivery (or suppressed by preferences / quiet hours) }
+  /functions/v1/v1/send-email:
+    post:
+      tags: [jobs]
+      summary: Transactional email through Resend (bill reminders, monthly summary, household invites)
+      description: Auth emails (password-reset links, optional verification links) are sent by Supabase Auth using Resend as SMTP, not by this function.
+      operationId: sendEmail
+      x-status: planned
+      x-caller: service role
+      security: [{ serviceRole: [] }]
+      responses:
+        '202': { description: Accepted by Resend }
+  /functions/v1/v1/ai-insights:
+    post:
+      tags: [jobs]
+      summary: Monthly narrative via Groq (Llama 3.1 70B; Gemini fallback) for opted-in users
+      description: Sends ONLY aggregated totals (category sums, deltas, rates) — never raw transactions, merchant names, notes or PII. Output stored in ai_insights and labelled "Estimate"/"Insight".
+      operationId: aiInsights
+      x-status: planned
+      x-caller: pg_cron monthly (service role)
+      security: [{ serviceRole: [] }]
+      responses:
+        '202': { description: Queued }
+  /functions/v1/v1/generate-pdf:
+    post:
+      tags: [reports]
+      summary: Render a report as PDF (same figures as /v1/reports/{report})
+      operationId: generatePdf
+      x-status: planned
+      responses:
+        '200': { description: 'Signed URL (1 h) to the PDF in the private exports bucket' }
+        default: { $ref: '#/components/responses/Error' }
+  /functions/v1/v1/generate-excel:
+    post:
+      tags: [reports]
+      summary: Render a report as XLSX (amounts written as exact decimals, never floats)
+      operationId: generateExcel
+      x-status: planned
+      responses:
+        '200': { description: 'Signed URL (1 h) to the XLSX in the private exports bucket' }
+        default: { $ref: '#/components/responses/Error' }
+  /functions/v1/v1/process-webhook:
+    post:
+      tags: [jobs]
+      summary: Deliver queued outbound webhooks (HMAC-SHA256 signed) with exponential retry
+      operationId: processWebhook
+      x-status: planned
+      x-caller: pg_cron every minute (service role)
+      security: [{ serviceRole: [] }]
+      responses:
+        '200': { description: 'Batch processed: { delivered, retried, failed }' }
+
 components:
   securitySchemes:
     supabaseJwt: { type: http, scheme: bearer, bearerFormat: JWT }
     apiKey: { type: apiKey, in: header, name: apikey }
+    serviceRole:
+      type: http
+      scheme: bearer
+      description: Service-role JWT. Server-side only (pg_cron via Vault, CI). Never present in any client.
   headers:
     Retry-After: { schema: { type: integer }, description: Seconds until the rate-limit window resets }
     Deprecation: { schema: { type: string }, description: 'RFC 9745 — set on deprecated /v1 endpoints' }
@@ -549,6 +683,17 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
   schemas:
+    CompleteOnboardingRequest:
+      type: object
+      required: [p_default_currency, p_account_name, p_account_type, p_opening_balance]
+      properties:
+        p_default_currency: { type: string, pattern: '^[A-Za-z]{3}$', example: PKR }
+        p_account_name: { type: string, minLength: 1, maxLength: 80, example: Cash }
+        p_account_type: { type: string, enum: [cash, bank_current, bank_savings, digital_wallet] }
+        p_opening_balance: { $ref: '#/components/schemas/Decimal' }
+        p_monthly_budget:
+          description: Omit or null when the budget step is skipped; otherwise > 0.
+          oneOf: [{ $ref: '#/components/schemas/Decimal' }, { type: 'null' }]
     Decimal:
       type: string
       pattern: '^-?\d{1,15}(\.\d{1,10})?$'
