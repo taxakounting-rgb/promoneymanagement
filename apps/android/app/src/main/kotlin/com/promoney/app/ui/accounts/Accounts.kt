@@ -1,10 +1,12 @@
 package com.promoney.app.ui.accounts
 
+import com.promoney.app.ui.components.RowButton
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -161,6 +163,8 @@ fun AccountDetailScreen(id: String, back: () -> Unit, go: (String) -> Unit) {
     val categories by r.ledger.categories.collectAsState(initial = emptyList())
     var reconcile by remember { mutableStateOf(false) }
     var edit by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
     val a = accounts.firstOrNull { it.id == id }
     ScreenScaffold(a?.name ?: "Account", onBack = back, onAdd = { go(R.txnNew(accountId = id)) }, addLabel = "Add transaction") { pad ->
         if (a == null) { Box(Modifier.padding(pad)) { EmptyState("Account not found", "It may have been removed on another device.") }; return@ScreenScaffold }
@@ -178,13 +182,18 @@ fun AccountDetailScreen(id: String, back: () -> Unit, go: (String) -> Unit) {
             } }
             item { Box(Modifier.padding(bottom = 12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { reconcile = true }, modifier = Modifier.weight(1f)) { Text("Reconcile") }
-                    OutlinedButton(onClick = { edit = true }, modifier = Modifier.weight(1f)) { Text("Edit") }
+                    RowButton("Reconcile", { reconcile = true }, Modifier.weight(1f))
+                    RowButton("Edit", { edit = true }, Modifier.weight(1f))
                     OutlinedButton(onClick = { r.write({ toast(if (it == null) (if (a.archived) "Restored" else "Archived") else "Failed: $it") }) { r.ledger.archiveAccount(a.id, !a.archived) } },
                         modifier = Modifier.weight(1f)) { Text(if (a.archived) "Restore" else "Archive") }
                 }
             } }
             if (a.entity.type == "credit_card") item { Box(Modifier.padding(bottom = 12.dp)) { PrimaryButton("Pay card bill", false, { go(R.transfer("card_payment", a.id)) }) } }
+            item { Box(Modifier.padding(bottom = 12.dp)) {
+                TextButton(onClick = { confirmDelete = true }, enabled = !deleting, modifier = Modifier.fillMaxWidth()) {
+                    Text("Delete account", color = MaterialTheme.colorScheme.error)
+                }
+            } }
             item { Text("Statement", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 12.dp)) }
             if (txns.isEmpty()) item { EmptyState("No transactions", "Transactions on this account appear here.") }
             else {
@@ -200,6 +209,14 @@ fun AccountDetailScreen(id: String, back: () -> Unit, go: (String) -> Unit) {
                 if (diff.signum() == 0) throw IllegalArgumentException("already_matches")
             }
         }
+        if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text("Delete ${a.name}?") },
+            text = { Text(if (txns.isEmpty()) "This account is removed. This cannot be undone."
+                else "This account and its ${txns.size} transaction(s) are removed, including both sides of any transfers. Bills and subscriptions charged to it are unlinked. This cannot be undone. To keep the history, use Archive instead.") },
+            confirmButton = { TextButton(onClick = {
+                confirmDelete = false; deleting = true
+                r.write({ deleting = false; toast(if (it == null) "Account deleted" else "Failed: $it"); if (it == null) back() }) { r.ledger.deleteAccount(a.id) }
+            }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } })
         if (edit) EditAccountDialog(a, onDismiss = { edit = false }) { n, inst, notes ->
             edit = false
             r.write({ toast(if (it == null) "Updated" else "Failed: $it") }) { r.ledger.updateAccount(a.id, n, inst, notes) }

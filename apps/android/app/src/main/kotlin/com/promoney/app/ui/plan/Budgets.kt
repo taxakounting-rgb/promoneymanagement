@@ -1,5 +1,7 @@
 package com.promoney.app.ui.plan
 
+import com.promoney.app.ui.components.RowButton
+import com.promoney.app.data.parMap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -124,7 +126,7 @@ private fun StatusPill(s: Budgets.Status) {
 fun BudgetsScreen(back: () -> Unit, go: (String) -> Unit) {
     val r = repos()
     val toast = LocalToaster.current
-    val data = rememberLoad { r.planning.budgets().map { r.planning.budgetView(it) }.partition { it.budget.status == "active" } }
+    val data = rememberLoad { r.planning.budgets().parMap { r.planning.budgetView(it) }.partition { it.budget.status == "active" } }
     var showArchived by rememberSaveable { mutableStateOf(false) }
     ScreenScaffold("Budgets", onBack = back, onAdd = { go(R.BUDGET_NEW) }, addLabel = "New budget") { pad ->
         LoadContent(data.state, data.refresh, pad, data.refreshing) { (views, archived) ->
@@ -256,7 +258,8 @@ fun BudgetDetailScreen(id: String, back: () -> Unit, go: (String) -> Unit = {}) 
     var addLimit by remember { mutableStateOf(false) }
     var edit by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
-    ScreenScaffold("Budget", onBack = back, onAdd = { addLimit = true }, addLabel = "Add category limit") { pad ->
+    ScreenScaffold("Budget", onBack = back, actions = { if (data.state is com.promoney.app.data.Load.Ready<*>) TextButton(onClick = { edit = true }) { Text("Edit") } },
+        onAdd = { addLimit = true }, addLabel = "Add category limit") { pad ->
         LoadContent(data.state, data.refresh, pad, data.refreshing) { (v, bcs) ->
             val ccy = v.budget.currencyCode
             ListBody {
@@ -303,11 +306,12 @@ fun BudgetDetailScreen(id: String, back: () -> Unit, go: (String) -> Unit = {}) 
                 }
                 item(key = "actions") {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+                        RowButton("Edit", { edit = true }, Modifier.weight(1f))
                         if (v.budget.status == "archived")
-                            OutlinedButton(onClick = { r.write({ toast(if (it == null) "Unarchived" else "Failed: $it") }) { r.planning.unarchiveBudget(v.budget) } }, modifier = Modifier.weight(1f)) { Text("Unarchive") }
+                            RowButton("Unarchive", { r.write({ toast(if (it == null) "Unarchived" else "Failed: $it") }) { r.planning.unarchiveBudget(v.budget) } }, Modifier.weight(1f))
                         else
-                            OutlinedButton(onClick = { r.write({ toast(if (it == null) "Archived — find it under Archived budgets" else "Failed: $it"); if (it == null) back() }) { r.planning.archiveBudget(v.budget) } }, modifier = Modifier.weight(1f)) { Text("Archive") }
-                        OutlinedButton(onClick = { confirmDelete = true }, modifier = Modifier.weight(1f)) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                            RowButton("Archive", { r.write({ toast(if (it == null) "Archived — find it under Archived budgets" else "Failed: $it"); if (it == null) back() }) { r.planning.archiveBudget(v.budget) } }, Modifier.weight(1f))
+                        RowButton("Delete", { confirmDelete = true }, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
                     }
                 }
             }

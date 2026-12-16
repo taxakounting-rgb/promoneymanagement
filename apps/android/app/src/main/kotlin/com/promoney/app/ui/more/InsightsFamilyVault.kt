@@ -67,12 +67,14 @@ private val COMPONENT_LABELS = mapOf(
 fun InsightsScreen(back: () -> Unit) {
     val r = repos()
     var currency by rememberSaveable { mutableStateOf("PKR") }
-    var aiOptIn by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { runCatching { r.account.settings() }.getOrNull()?.let { currency = it.reportingCurrency; aiOptIn = it.aiInsightsOptIn } }
-    val data = rememberLoad(currency) { r.insights.healthScore(currency) to r.insights.insights(currency) }
+    LaunchedEffect(Unit) { runCatching { r.account.settings() }.getOrNull()?.let { currency = it.reportingCurrency } }
+    val data = rememberLoad(currency) { com.promoney.app.data.both({ r.insights.healthScore(currency) }, { r.insights.insights(currency) }) }
     ScreenScaffold("Smart insights", onBack = back) { pad ->
         LoadContent(data.state, data.refresh, pad, data.refreshing) { (score, list) ->
             ListBody {
+                if (list.isEmpty()) item { EmptyState("No insights yet", "Add your income and expenses for this month; insights appear as soon as there is something to say.") }
+                items(list) { i -> InsightCard(i) }
+                item { Text("Financial health", style = MaterialTheme.typography.titleMedium) }
                 item {
                     SectionCard("Financial health score") {
                         if (score.score == null) Text("Not enough data yet — at least half of the components need your records (${score.availablePoints}/100 measurable).")
@@ -90,18 +92,7 @@ fun InsightsScreen(back: () -> Unit) {
                         } else Text("Not measured — ${c.detail}", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                item { Text("Insights", style = MaterialTheme.typography.titleMedium) }
-                if (list.isEmpty()) item { Text("No insights right now. Keep adding transactions.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                items(list) { i -> InsightCard(i) }
-                item {
-                    SectionCard("AI monthly summary") {
-                        SwitchRow("Allow an AI-written monthly summary", aiOptIn,
-                            "Only aggregated totals (category sums, changes, rates) are sent — never transactions, names or notes.") { on ->
-                            aiOptIn = on
-                            r.write { r.account.settings()?.let { s -> r.account.setAiOptIn(s, on) } }
-                        }
-                    }
-                }
+                item { Text("Worked out on your phone from your own records, in $currency. Nothing is sent anywhere.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         }
     }
@@ -114,106 +105,6 @@ private fun InsightCard(i: Insights.Insight) {
         Text(i.body, color = when (i.severity) { Insights.Severity.CRITICAL -> fc.expense; Insights.Severity.WARNING -> fc.warning; else -> MaterialTheme.colorScheme.onSurface })
     }
 }
-
-// ---------------------------------------------------------------- family
-
-@Composable
-fun FamilyScreen(back: () -> Unit) {
-    val r = repos()
-    val toast = LocalToaster.current
-    val data = rememberLoad { r.account.households().map { h -> FamilyData(h, r.account.members(h.id), runCatching { r.account.invitations(h.id) }.getOrDefault(emptyList()), r.account.sharedExpenses(h.id)) } }
-    var create by remember { mutableStateOf(false) }
-    var invite by remember { mutableStateOf<String?>(null) }
-    var join by remember { mutableStateOf(false) }
-    var expense by remember { mutableStateOf<com.promoney.app.data.remote.HouseholdDto?>(null) }
-    ScreenScaffold("Family sharing", onBack = back) { pad ->
-        LoadContent(data.state, data.refresh, pad, data.refreshing) { houses ->
-            ListBody {
-                item { Text("Only what you add to a household is shared. Your personal accounts and transactions stay private.", style = MaterialTheme.typography.bodySmall) }
-                if (houses.isEmpty()) item { EmptyState("No household yet", "Create one and invite family by email, or join with an invitation code.") }
-                items(houses, key = { it.house.id }) { f ->
-                    SectionCard(f.house.name) {
-                        Text("Members", style = MaterialTheme.typography.labelLarge)
-                        f.members.forEach { m -> KeyValue(m.displayName ?: "Member", pretty(m.role) + if (m.status != "active") " · ${m.status}" else "") }
-                        if (f.invites.any { it.status == "pending" }) {
-                            Text("Pending invitations", style = MaterialTheme.typography.labelLarge)
-                            f.invites.filter { it.status == "pending" }.forEach { KeyValue(it.email, pretty(it.role)) }
-                        }
-                        Text("Shared expenses", style = MaterialTheme.typography.labelLarge)
-                        if (f.expenses.isEmpty()) Text("None yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        f.expenses.take(10).forEach { e -> KeyMoney("${e.expenseDate} · ${e.description}", e.amount, e.currencyCode) }
-                        f.expenses.groupBy { it.currencyCode }.forEach { (c, l) -> KeyMoney("Total shared", l.fold(java.math.BigDecimal.ZERO) { s, e -> s + e.amount }, c) }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { invite = f.house.id }, modifier = Modifier.weight(1f)) { Text("Invite") }
-                            OutlinedButton(onClick = { expense = f.house }, modifier = Modifier.weight(1f)) { Text("Add expense") }
-                        }
-                    }
-                }
-                item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PrimaryButton("Create household", false, { create = true }, Modifier.weight(1f))
-                        OutlinedButton(onClick = { join = true }, modifier = Modifier.weight(1f)) { Text("Join with code") }
-                    }
-                }
-            }
-        }
-    }
-    if (create) InputDialog("Create household", "Household name", { create = false }) { name ->
-        create = false
-        r.write({ toast(if (it == null) "Household created" else "Failed: $it"); data.refresh() }) {
-            r.account.createHousehold(name, r.account.settings()?.reportingCurrency ?: "PKR")
-        }
-    }
-    invite?.let { hid ->
-        var email by remember { mutableStateOf("") }
-        var role by remember { mutableStateOf("member") }
-        var token by remember { mutableStateOf<String?>(null) }
-        AlertDialog(onDismissRequest = { invite = null }, title = { Text("Invite by email") }, text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (token == null) {
-                    TextInput(email, { email = it }, "Email", keyboard = KeyboardType.Email)
-                    Chips(listOf("admin", "member", "viewer"), role, ::pretty) { role = it }
-                    Text("Admin: manage members · Member: add shared expenses · Viewer: read only.", style = MaterialTheme.typography.bodySmall)
-                } else {
-                    Text("Invitation created. Share this code with $email (it is also emailed when email sending is configured):")
-                    Text(token!!, style = MaterialTheme.typography.titleMedium)
-                }
-            }
-        }, confirmButton = { TextButton(onClick = {
-            if (token != null) { invite = null; data.refresh() }
-            else r.write({ if (it != null) toast("Failed: $it") }) { token = r.account.invite(hid, email, role) }
-        }) { Text(if (token == null) "Invite" else "Done") } }, dismissButton = { TextButton(onClick = { invite = null }) { Text("Close") } })
-    }
-    if (join) InputDialog("Join a household", "Invitation code", { join = false }) { code ->
-        join = false
-        r.write({ toast(if (it == null) "Joined" else "Failed: $it"); data.refresh() }) { r.account.acceptInvitation(code) }
-    }
-    expense?.let { h ->
-        var desc by remember { mutableStateOf("") }
-        var amount by remember { mutableStateOf("") }
-        var date by remember { mutableStateOf(LocalDate.now()) }
-        var split by remember { mutableStateOf("equal") }
-        var error by remember { mutableStateOf<String?>(null) }
-        val ccy = h.baseCurrency ?: "PKR"
-        AlertDialog(onDismissRequest = { expense = null }, title = { Text("Shared expense") }, text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextInput(desc, { desc = it }, "Description"); AmountField(amount, { amount = it }, ccy, minorUnits = r.ledger.minorUnits(ccy))
-                DateField(date, { date = it }); Chips(listOf("equal", "pooled"), split, ::pretty) { split = it }; ErrorMessage(error)
-            }
-        }, confirmButton = { TextButton(onClick = {
-            val (a, e) = parseAmount(amount, r.ledger.minorUnits(ccy))
-            when { desc.isBlank() -> error = "required"; a == null -> error = e
-                else -> { expense = null; r.write({ toast(if (it == null) "Added" else "Failed: $it"); data.refresh() }) { r.account.addSharedExpense(h.id, desc, a, ccy, date, split) } } }
-        }) { Text("Add") } }, dismissButton = { TextButton(onClick = { expense = null }) { Text("Cancel") } })
-    }
-}
-
-data class FamilyData(
-    val house: com.promoney.app.data.remote.HouseholdDto,
-    val members: List<com.promoney.app.data.remote.HouseholdMemberDto>,
-    val invites: List<com.promoney.app.data.remote.InvitationDto>,
-    val expenses: List<com.promoney.app.data.remote.SharedExpenseDto>,
-)
 
 @Composable
 fun InputDialog(title: String, label: String, dismiss: () -> Unit, save: (String) -> Unit) {

@@ -55,6 +55,7 @@ import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FamilyRestroom
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
@@ -84,13 +85,19 @@ private data class Entry(val title: String, val subtitle: String, val icon: Imag
 @Composable
 private fun Hub(title: String, header: @Composable () -> Unit, groups: List<Pair<String, List<Entry>>>, go: (String) -> Unit,
                 footer: (@Composable () -> Unit)? = null) {
+    val ent by repos().entitlements.state.collectAsState()
     ScreenScaffold(title) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 120.dp),
+        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)) {
             header()
             groups.forEach { (group, items) ->
                 GroupCard(group) {
-                    items.forEachIndexed { i, e -> NavRow(e.title, e.subtitle, e.icon, tint(e.tint), divider = i < items.lastIndex) { go(e.route) } }
+                    items.forEachIndexed { i, e ->
+                        // Switched off in the admin panel: still listed, so people know it exists, but marked.
+                        val open = ent.canOpen(e.route)
+                        NavRow(e.title, if (open) e.subtitle else "Not available on your plan", if (open) e.icon else Icons.Filled.Lock,
+                            tint(e.tint), divider = i < items.lastIndex) { go(e.route) }
+                    }
                 }
             }
             footer?.invoke()
@@ -167,6 +174,7 @@ fun PlanHub(go: (String) -> Unit) = Hub("Plan", { PlanHero(go) }, listOf(
         Entry("Payoff Planner", "Snowball vs Avalanche (estimate)", Icons.Filled.TrendingDown, R.PAYOFF) { amber(it) },
         Entry("Credit Cards", "Limits, statements, utilisation", Icons.Filled.CreditCard, R.CARDS) { blue(it) },
         Entry("EMI Plans", "Card installment plans", Icons.Filled.CalendarViewMonth, R.EMIS) { violet(it) },
+        Entry("Committees", "BC / committee installments and your turn", Icons.Filled.Groups, R.COMMITTEES) { green(it) },
     ),
 ), go)
 
@@ -186,6 +194,15 @@ private fun ProfileCard(go: (String) -> Unit) {
                 Text(name ?: "", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
                 Text(r.account.email ?: "Tap to edit your name and country", style = MaterialTheme.typography.bodySmall, color = LocalFinanceColors.current.muted)
                 val p = (profile.state as? Load.Ready)?.value
+                val ent by r.entitlements.state.collectAsState()
+                ent.plan?.let { plan ->
+                    val until = plan.expiresAt?.let { runCatching {
+                        java.time.OffsetDateTime.parse(it).atZoneSameInstant(java.time.ZoneId.systemDefault())
+                            .format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.ENGLISH))
+                    }.getOrNull() }
+                    Text(plan.name + " plan" + (if (plan.status == "trial") " (trial)" else "") + (until?.let { " · until $it" } ?: ""),
+                        style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                }
                 if (p != null && p.emailVerifiedAt == null)
                     Text("Not verified", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = LocalFinanceColors.current.warning)
             }

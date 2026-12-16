@@ -1,5 +1,8 @@
 package com.promoney.app.ui.cards
 
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.fillMaxWidth
+import com.promoney.app.ui.components.RowButton
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -87,6 +90,8 @@ fun CardDetailScreen(id: String, back: () -> Unit, go: (String) -> Unit) {
         Triple(card, r.planning.cardSummaries().firstOrNull { it.cardId == id }, r.planning.statements(id) to r.planning.plans(id))
     }
     var edit by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
     ScreenScaffold("Card", onBack = back) { pad ->
         LoadContent(data.state, data.refresh, pad, data.refreshing) { (card, sum, rest) ->
             val (statements, plans) = rest
@@ -109,13 +114,13 @@ fun CardDetailScreen(id: String, back: () -> Unit, go: (String) -> Unit) {
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PrimaryButton("Pay bill", false, { go(R.transfer("card_payment", card.accountId)) }, Modifier.weight(1f))
-                        OutlinedButton(onClick = { go(R.txnNew("expense", accountId = card.accountId)) }, modifier = Modifier.weight(1f)) { Text("Add purchase") }
+                        RowButton("Add purchase", { go(R.txnNew("expense", accountId = card.accountId)) }, Modifier.weight(1f))
                     }
                 }
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { go(R.emiNew(card.id)) }, modifier = Modifier.weight(1f)) { Text("Convert to EMI") }
-                        OutlinedButton(onClick = { edit = true }, modifier = Modifier.weight(1f)) { Text("Edit card") }
+                        RowButton("Convert to EMI", { go(R.emiNew(card.id)) }, Modifier.weight(1f))
+                        RowButton("Edit card", { edit = true }, Modifier.weight(1f))
                     }
                 }
                 item { Text("Paying the bill is a transfer: it lowers your bank balance and the card's outstanding, and is never counted as a new expense.", style = MaterialTheme.typography.bodySmall) }
@@ -125,7 +130,20 @@ fun CardDetailScreen(id: String, back: () -> Unit, go: (String) -> Unit) {
                 item { Text("EMI plans", style = MaterialTheme.typography.titleMedium) }
                 if (plans.isEmpty()) item { Text("No installment plans on this card.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 items(plans, key = { it.id }) { p -> PlanRow(p, sum?.currencyCode ?: "PKR") { go(R.emi(p.id)) } }
+                item {
+                    TextButton(onClick = { confirmDelete = true }, enabled = !deleting, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (deleting) "Deleting…" else "Delete card", color = MaterialTheme.colorScheme.error)
+                    }
+                }
             }
+            if (confirmDelete) androidx.compose.material3.AlertDialog(onDismissRequest = { confirmDelete = false },
+                title = { Text("Delete ${"${card.bankName} ${card.cardName ?: ""}".trim()}?") },
+                text = { Text("The card, its purchases, payments, statements and EMI plans are removed. Bills and subscriptions charged to it are unlinked. Bank payments made to the card are removed from both sides. This cannot be undone.") },
+                confirmButton = { TextButton(onClick = {
+                    confirmDelete = false; deleting = true
+                    r.write({ deleting = false; toast(if (it == null) "Card deleted" else "Failed: $it"); if (it == null) back() }) { r.ledger.deleteAccount(card.accountId) }
+                }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+                dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } })
             if (edit) EditCardDialog(card, sum?.currencyCode ?: "PKR", { edit = false }) { lim, day, due, apr, minPct ->
                 edit = false
                 r.write({ toast(if (it == null) "Card updated" else "Failed: $it"); data.refresh() }) { r.planning.updateCard(card, lim, day, due, apr, minPct) }
@@ -265,12 +283,14 @@ fun EmiDetailScreen(id: String, back: () -> Unit) {
 
 /** Convert a card purchase to EMI. The schedule preview comes from the shared amortisation engine. */
 @Composable
-fun EmiFormScreen(cardId: String, back: () -> Unit) {
+fun EmiFormScreen(cardId: String, back: () -> Unit, go: (String) -> Unit = {}) {
     val r = repos()
     val toast = LocalToaster.current
     val cardLoad = rememberLoad(cardId) { r.planning.card(cardId) ?: throw IllegalArgumentException("account_not_found") }
     val card = (cardLoad.state as? com.promoney.app.data.Load.Ready)?.value
-    val purchases by r.ledger.accountTransactions(card?.accountId ?: "-").collectAsState(initial = emptyList())
+    val loaded by r.ledger.accountTransactions(card?.accountId ?: "-").collectAsState(initial = null)
+    val purchases = loaded.orEmpty()
+    val choices = purchases.filter { it.kind == "expense" && !it.pending }
     var purchaseId by rememberSaveable { mutableStateOf<String?>(null) }
     var rate by rememberSaveable { mutableStateOf("0") }
     var months by rememberSaveable { mutableStateOf("12") }
@@ -288,8 +308,19 @@ fun EmiFormScreen(cardId: String, back: () -> Unit) {
     }.getOrNull()
 
     ScreenScaffold("Convert to EMI", onBack = back) { pad ->
+        if (card != null && loaded != null && choices.isEmpty()) {
+            // Nothing to convert yet: point to adding the purchase first.
+            Column(Modifier.fillMaxSize().padding(pad).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("No purchases on this card yet", style = MaterialTheme.typography.titleMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                Text("Add the purchase you want to pay in installments, then come back to convert it to EMI.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                PrimaryButton("Add purchase", false, { go(R.txnNew("expense", accountId = card.accountId)) })
+            }
+            return@ScreenScaffold
+        }
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Picker("Purchase", purchases.filter { it.kind == "expense" && !it.pending }, purchase,
+            Picker("Purchase", choices, purchase,
                 { "${it.txnDate} · ${it.description ?: "Purchase"} · ${com.promoney.core.money.MoneyFormat.format(BigDecimal(it.amount), it.currencyCode)}" }, { purchaseId = it.id })
             Chips(listOf("reducing_balance", "flat"), method, ::pretty) { method = it }
             TextInput(rate, { rate = it }, "Annual rate % (0 for interest-free)", keyboard = KeyboardType.Decimal)

@@ -1,5 +1,8 @@
 package com.promoney.app.ui.home
 
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -91,7 +94,9 @@ fun DashboardScreen(go: (String) -> Unit) {
             com.promoney.core.ui.AppVersion.Update.REQUIRED -> c to true
         } } }
     val update = (updateLoad.state as? Load.Ready)?.value
-    LaunchedEffect(Unit) { r.write { r.ledger.currencies(); r.ledger.syncNow(); r.account.flushPendingReceipts { r.ledger.isSynced(it) } } }
+    val serverOld = (com.promoney.app.ui.components.rememberStableLoad("home.schema", r.account.email) { r.account.serverNeedsUpgrade() }.state as? Load.Ready)?.value == true
+    // Let the first frames draw (and the splash finish) before syncing; the sync itself runs off the main thread.
+    LaunchedEffect(Unit) { kotlinx.coroutines.delay(1_200); r.write { r.ledger.currencies(); r.ledger.syncNow(); r.account.flushPendingReceipts { r.ledger.isSynced(it) } } }
 
     val profile = com.promoney.app.ui.components.rememberStableLoad("home.profile", r.account.email) { r.account.profile() to r.account.settings() }
     val reporting = (profile.state as? Load.Ready)?.value?.let { (pr, st) -> st?.reportingCurrency ?: pr?.defaultCurrency }
@@ -115,17 +120,26 @@ fun DashboardScreen(go: (String) -> Unit) {
     val cachedName by r.account.profileName.collectAsState(initial = null)
     val outbox by r.outbox.observeAll().collectAsState(initial = emptyList())
     val conflicts = outbox.count { it.state == "PARKED" || it.state == "REJECTED" }
+    val ent by r.entitlements.state.collectAsState()
 
     androidx.compose.material3.Scaffold(containerColor = MaterialTheme.colorScheme.background) { pad ->
         LoadContent(if (accounts == null) Load.Loading else Load.Ready(accounts!!), onRetry = { extras.refresh(); profile.refresh() }, padding = pad, refreshing = extras.refreshing) { accts ->
             androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 item(key = "header") { HomeHeader(p?.displayName?.takeIf { it.isNotBlank() } ?: cachedName, unread, go) }
+                // Messages from the ProMoney team (admin panel). Dismissing hides it on every phone.
+                items(ent.unread, key = { "ann-" + it.id }) { a -> AnnouncementCard(a) { r.write { r.entitlements.markRead(a.id) } } }
                 if (conflicts > 0) item(key = "conflicts") {
                     SectionCard {
-                        Text(if (conflicts == 1) "1 change needs your decision (edited on two devices)." else "$conflicts changes need your decision (edited on two devices).")
+                        Text(if (conflicts == 1) "1 change could not be saved to your account." else "$conflicts changes could not be saved to your account.")
                         TextButton(onClick = { go(R.SYNC) }) { Text("Review") }
+                    }
+                }
+                if (serverOld) item(key = "server-upgrade") {
+                    SectionCard("Server update needed") {
+                        Text("Some features (Committees, Family code) need the latest database. In Supabase open SQL Editor, paste backend/supabase/setup/supabase-upgrade.sql and press Run. It is safe to run more than once.",
+                            style = MaterialTheme.typography.bodyMedium)
                     }
                 }
                 if (p != null && p.emailVerifiedAt == null && !verifyDismissed) item(key = "verify") {
@@ -358,4 +372,20 @@ internal object HomeMemo {
     @Volatile var owner: String? = null
     @Volatile var extras: Extras? = null
     @Volatile var reporting: String? = null
+}
+
+/** One announcement from the admin panel, with a Dismiss button. */
+@Composable
+private fun AnnouncementCard(a: com.promoney.app.data.Entitlements.Announcement, dismiss: () -> Unit) {
+    val fc = LocalFinanceColors.current
+    val accent = when (a.level) { "warning" -> fc.warning; "success" -> fc.income; else -> MaterialTheme.colorScheme.primary }
+    SectionCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Campaign, null, tint = accent, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(a.title, style = MaterialTheme.typography.titleSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, modifier = Modifier.weight(1f))
+        }
+        if (a.body.isNotBlank()) Text(a.body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TextButton(onClick = dismiss) { Text("Dismiss") }
+    }
 }

@@ -1,5 +1,7 @@
 package com.promoney.app.data.repo
 
+import kotlinx.coroutines.async
+import com.promoney.app.data.parMap
 import com.promoney.app.data.local.TxnEntity
 import com.promoney.core.finance.HealthScore
 import com.promoney.core.finance.PayoffPlanner
@@ -13,8 +15,7 @@ import javax.inject.Singleton
 
 /**
  * Health score inputs and rules/statistics insights, computed on the device from
- * the user's own data. Nothing here is sent to an AI provider; the opt-in LLM
- * narrative is produced server-side from aggregates only (/v1/ai-insights).
+ * the user's own data. Nothing here is sent anywhere.
  */
 @Singleton
 class InsightsRepository @Inject constructor(
@@ -97,34 +98,66 @@ class InsightsRepository @Inject constructor(
         return names.associateWith { name -> perMonth.map { it[name] ?: BigDecimal.ZERO } }
     }
 
-    suspend fun categoryBreakdown(currency: String, month: LocalDate): Map<String, BigDecimal> =
-        categorySeries(currency, 1, month).mapValues { it.value.last() }.filterValues { it.signum() != 0 }
+    /** Net spend per top-level category between two dates (refunds reduce it). */
+    private suspend fun categorySpend(currency: String, from: LocalDate, to: LocalDate): Map<String, BigDecimal> {
+        val cats = ledger.categoriesNow().associateBy { it.id }
+        fun top(id: String?): String { var c = id?.let(cats::get) ?: return "Uncategorised"; while (c.parentId != null) c = cats[c.parentId] ?: break; return c.name }
+        return ledger.transactionsBetween(from, to).filter { it.currencyCode == currency && (it.kind == "expense" || it.kind == "refund") }
+            .groupBy { top(it.categoryId) }.mapValues { (_, l) -> l.fold(BigDecimal.ZERO) { s, t -> if (t.kind == "refund") s - BigDecimal(t.amount) else s + BigDecimal(t.amount) } }
+            .filterValues { it.signum() != 0 }
+    }
 
-    suspend fun insights(currency: String, today: LocalDate = LocalDate.now()): List<Insights.Insight> {
+    suspend fun insights(currency: String, today: LocalDate = LocalDate.now()): List<Insights.Insight> = kotlinx.coroutines.coroutineScope {
+        // Server reads start together up front; local (Room) figures are worked out meanwhile.
+        val eventsA = async { runCatching { automation.calendar(today, today.plusDays(30)) }.getOrDefault(emptyList()) }
+        val subsA = async {
+            runCatching {
+                val (subs, rules) = com.promoney.app.data.both({ automation.subscriptions() }, { automation.rules().associateBy { it.id } })
+                subs.filter { (it.status == "active" || it.status == "trial") && it.currencyCode == currency }.mapNotNull { s -> rules[s.recurringRuleId]?.let { s to it } }
+            }.getOrNull()
+        }
+        val debtA = async { runCatching { debtProjection(currency) }.getOrNull() }
         val out = mutableListOf<Insights.Insight>()
-        val series = categorySeries(currency, 4, today)
-        out += Insights.unusualSpending(series, currency)
-        out += Insights.spendingTrends(series.mapValues { it.value.last() }, series.mapValues { it.value[it.value.size - 2] }, currency)
+        val monthStart = today.withDayOfMonth(1)
+
+        // This month so far.
+        val now = totals(ledger.transactionsBetween(monthStart, today), currency)
+        val thisMonth = categorySpend(currency, monthStart, today)
+        val monthName = today.month.name.lowercase().replaceFirstChar(Char::uppercase)
+        Insights.monthSummary(monthName, now.income, now.netExpenses, thisMonth.maxByOrNull { it.value }?.toPair(), currency)?.let(out::add)
+
+        // Coming up this week (only unpaid bills/subscriptions; paused or cancelled ones are left out).
+        val events = eventsA.await()
+        Insights.upcoming(events.filter { (it.kind == AutomationRepository.EventKind.BILL || it.kind == AutomationRepository.EventKind.SUBSCRIPTION || it.kind == AutomationRepository.EventKind.LOAN) && (it.currency == null || it.currency == currency) }
+            .map { it.title to (it.date to it.amount) }, today, currency)?.let(out::add)
+
+        // Unusual: this month so far vs. the 3 previous full months.
+        out += Insights.unusualSpending(categorySeries(currency, 4, today), currency)
+
+        // Trends, like for like: day 1..today of this month vs. the same days of last month.
+        val lastStart = monthStart.minusMonths(1)
+        val lastSameDay = lastStart.withDayOfMonth(minOf(today.dayOfMonth, lastStart.lengthOfMonth()))
+        out += Insights.spendingTrends(thisMonth, categorySpend(currency, lastStart, lastSameDay), currency,
+            period = "the same days of ${lastStart.month.name.lowercase().replaceFirstChar(Char::uppercase)} (1 to ${lastSameDay.dayOfMonth})")
+
         val avgIncome = (1..3).map { monthTotals(currency, today.minusMonths(it.toLong())).income }.fold(BigDecimal.ZERO, BigDecimal::add)
             .divide(BigDecimal(3), 0, RoundingMode.HALF_EVEN)
         Insights.budgetRecommendation(avgIncome, currency)?.let(out::add)
-        runCatching { automation.subscriptions() }.getOrNull()?.filter { it.status != "cancelled" && it.currencyCode == currency }?.let { subs ->
-            val rules = subs.mapNotNull { s -> automation.rule(s.recurringRuleId)?.let { s to it } }
+        subsA.await()?.let { rules ->
             val monthly = rules.fold(BigDecimal.ZERO) { a, (s, r) -> a + automation.monthlyEquivalent(s.amount, r.frequency) }
-            Insights.savingsOpportunity(monthly, subs.size, currency)?.let(out::add)
+            Insights.savingsOpportunity(monthly, rules.size, currency)?.let(out::add)
         }
-        cashFlowWarning(currency, today)?.let(out::add)
-        debtProjection(currency)?.let(out::add)
-        return out
+        cashFlowWarning(currency, today, events)?.let(out::add)
+        debtA.await()?.let(out::add)
+        out
     }
 
-    /** Liquid balance (cash, bank, wallet) vs. scheduled outflows in the next 30 days. */
-    private suspend fun cashFlowWarning(currency: String, today: LocalDate): Insights.Insight? {
+    /** Liquid balance (cash, bank, wallet) vs. the scheduled money in and out over the next 30 days. */
+    private suspend fun cashFlowWarning(currency: String, today: LocalDate, events: List<AutomationRepository.CalendarEvent>): Insights.Insight? {
         val liquid = ledger.accountsNow().filter { it.currencyCode == currency && it.archivedAt == null && it.type in setOf("cash", "bank_current", "bank_savings", "digital_wallet") }
             .fold(BigDecimal.ZERO) { s, a -> s + BigDecimal(a.serverBalance) }
-        val flows = runCatching { automation.rules() }.getOrDefault(emptyList()).filter { it.status == "active" && it.amount != null && (it.currencyCode ?: currency) == currency }
-            .flatMap { r -> Recurrence.between(automation.toRule(r), today, today.plusDays(30)).map { d ->
-                Insights.Flow(d, if (r.kind == "income") r.amount!! else r.amount!!.negate()) } }
+        val flows = events.filter { it.amount != null && it.currency == currency }
+            .map { Insights.Flow(it.date, if (it.inflow) it.amount!! else it.amount!!.negate()) }
         return Insights.cashFlowWarning(liquid, today, flows, currency)
     }
 
@@ -138,19 +171,21 @@ class InsightsRepository @Inject constructor(
     }
 
     /** Borrowed debts + card balances as planner inputs (minimum = schedule installment, or 5% of balance). */
-    suspend fun planOptions(currency: String): List<PayoffPlanner.Debt>? {
-        val debts = runCatching { planning.debts() }.getOrDefault(emptyList()).filter { it.direction == "borrowed" && it.status == "active" && it.currencyCode == currency }
-        val balances = runCatching { planning.debtBalances() }.getOrDefault(emptyList()).associateBy { it.debtId }
-        val list = debts.mapNotNull { d ->
-            val bal = balances[d.id]?.totalOutstanding ?: return@mapNotNull null
-            if (bal.signum() <= 0) return@mapNotNull null
+    suspend fun planOptions(currency: String): List<PayoffPlanner.Debt>? = kotlinx.coroutines.coroutineScope {
+        val debtsA = async { runCatching { planning.debts() }.getOrDefault(emptyList()).filter { it.direction == "borrowed" && it.status == "active" && it.currencyCode == currency } }
+        val balancesA = async { runCatching { planning.debtBalances() }.getOrDefault(emptyList()).associateBy { it.debtId } }
+        val cardsA = async { runCatching { planning.cardSummaries() }.getOrDefault(emptyList()).filter { it.currencyCode == currency && it.outstanding.signum() > 0 } }
+        val balances = balancesA.await()
+        val list = debtsA.await().parMap { d ->
+            val bal = balances[d.id]?.totalOutstanding ?: return@parMap null
+            if (bal.signum() <= 0) return@parMap null
             val sched = runCatching { planning.debtSchedule(d.id) }.getOrDefault(emptyList()).firstOrNull { it.status != "paid" }
             val min = sched?.let { it.totalDue ?: (it.principalDue + it.interestDue) } ?: bal.multiply(BigDecimal("0.05")).setScale(0, RoundingMode.UP)
             PayoffPlanner.Debt(d.id, d.counterpartyName, bal, d.annualRate ?: BigDecimal.ZERO, min.min(bal))
-        } + runCatching { planning.cardSummaries() }.getOrDefault(emptyList()).filter { it.currencyCode == currency && it.outstanding.signum() > 0 }.map { c ->
+        }.filterNotNull() + cardsA.await().parMap { c ->
             val apr = runCatching { planning.card(c.cardId)?.interestRateApr }.getOrNull() ?: BigDecimal(36)
             PayoffPlanner.Debt(c.cardId, c.bankName, c.outstanding, apr, c.outstanding.multiply(BigDecimal("0.05")).setScale(0, RoundingMode.UP))
         }
-        return list.ifEmpty { null }
+        list.ifEmpty { null }
     }
 }

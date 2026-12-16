@@ -1,11 +1,9 @@
 package com.promoney.app.data.repo
 
-import com.promoney.app.data.remote.CashFlowDto
 import com.promoney.app.data.remote.DeviceDto
 import com.promoney.app.data.remote.ExportRequestDto
 import com.promoney.app.data.remote.HouseholdDto
 import com.promoney.app.data.remote.HouseholdMemberDto
-import com.promoney.app.data.remote.InvitationDto
 import com.promoney.app.data.remote.NetWorthDto
 import com.promoney.app.data.remote.NotificationDto
 import com.promoney.app.data.remote.ProfileDto
@@ -23,6 +21,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.time.Duration.Companion.hours
 
+private fun kotlinx.serialization.json.JsonPrimitive.contentOrNullSafe(): String? = if (this is kotlinx.serialization.json.JsonNull) null else content
+
 /** Profile, settings, reports RPCs, security, family sharing, receipts, notifications, privacy. */
 @Singleton
 class AccountRepository @Inject constructor(
@@ -35,6 +35,7 @@ class AccountRepository @Inject constructor(
     /** The user's name as last seen (works offline and while the profile is loading). */
     val profileName: kotlinx.coroutines.flow.Flow<String?> get() = prefs.profileNameFlow
     val email: String? get() = remote.userEmail
+    val userId: String? get() = remote.userId
     suspend fun settings(): SettingsDto? = remote.list<SettingsDto>("user_settings").firstOrNull()
     suspend fun updateProfile(p: ProfileDto, name: String, country: String, timezone: String) {
         remote.update("profiles", p.id, p.version, row("display_name" to name, "country_code" to country, "timezone" to timezone))
@@ -42,12 +43,10 @@ class AccountRepository @Inject constructor(
     }
     suspend fun setReportingCurrency(s: SettingsDto, code: String) = remote.update("user_settings", s.id, s.version, row("reporting_currency" to code))
     suspend fun setTheme(s: SettingsDto, theme: String) = remote.update("user_settings", s.id, s.version, row("theme" to theme))
-    suspend fun setAiOptIn(s: SettingsDto, on: Boolean) = remote.update("user_settings", s.id, s.version, row("ai_insights_opt_in" to on))
     suspend fun setQuietHours(s: SettingsDto, start: String?, end: String?) =
         remote.update("user_settings", s.id, s.version, row("quiet_hours_start" to start, "quiet_hours_end" to end))
 
     // ------------------------------------------------------------------ reports (server RPCs)
-    suspend fun cashFlow(from: LocalDate, to: LocalDate) = remote.rpcList<CashFlowDto>("cash_flow_summary", row("p_from" to from.toString(), "p_to" to to.toString()))
     suspend fun netWorth(currency: String, asOf: LocalDate = LocalDate.now()) =
         remote.rpcList<NetWorthDto>("net_worth", row("p_currency" to currency, "p_as_of" to asOf.toString())).firstOrNull()
 
@@ -72,7 +71,6 @@ class AccountRepository @Inject constructor(
     // ------------------------------------------------------------------ family sharing
     suspend fun households() = remote.list<HouseholdDto>("households")
     suspend fun members(householdId: String) = remote.list<HouseholdMemberDto>("household_members") { eq("household_id", householdId) }
-    suspend fun invitations(householdId: String) = remote.list<InvitationDto>("household_invitations", live = false) { eq("household_id", householdId) }
     suspend fun sharedExpenses(householdId: String) = remote.list<SharedExpenseDto>("shared_expenses", orderBy = "expense_date", ascending = false) { eq("household_id", householdId) }
 
     suspend fun createHousehold(name: String, currency: String): String {
@@ -85,12 +83,45 @@ class AccountRepository @Inject constructor(
     suspend fun invite(householdId: String, email: String, role: String): String =
         remote.rpc("create_household_invitation", row("p_household_id" to householdId, "p_email" to email.trim().lowercase(), "p_role" to role)).jsonPrimitive.content
 
-    suspend fun acceptInvitation(token: String): String = remote.rpc("accept_household_invitation", row("p_token" to token.trim())).jsonPrimitive.content
-
+    /** Records the expense and splits it equally between the active members (one server call). */
     suspend fun addSharedExpense(householdId: String, description: String, amount: BigDecimal, currency: String, date: LocalDate, splitMethod: String = "equal") {
-        remote.insert("shared_expenses", row("id" to Remote.newId(), "household_id" to householdId, "paid_by" to remote.userId, "description" to description,
-            "amount" to amount, "currency_code" to currency, "expense_date" to date.toString(), "split_method" to splitMethod))
+        remote.rpc("add_shared_expense", row("p_household_id" to householdId, "p_description" to description.trim(), "p_amount" to amount,
+            "p_currency" to currency, "p_date" to date.toString(), "p_split" to splitMethod, "p_id" to Remote.newId()))
     }
+
+    val myUserId: String? get() = remote.userId
+
+    // ------------------------------------------------------------------ family: codes, balances, members
+    /** The household's live 6-digit code, if one exists (admins only). */
+    suspend fun joinCode(householdId: String): com.promoney.app.data.remote.JoinCodeDto? =
+        remote.list<com.promoney.app.data.remote.JoinCodeDto>("household_join_codes", columns = "code,role,expires_at", live = false) {
+            eq("household_id", householdId); exact("revoked_at", null); gt("expires_at", java.time.Instant.now().toString())
+        }.firstOrNull()
+
+    suspend fun newJoinCode(householdId: String, role: String = "member"): com.promoney.app.data.remote.JoinCodeDto =
+        com.promoney.app.data.remote.AppJson.decodeFromJsonElement(com.promoney.app.data.remote.JoinCodeDto.serializer(),
+            remote.rpc("create_household_join_code", row("p_household_id" to householdId, "p_role" to role)))
+
+    /** Join with a 6-digit code. Wrong or expired codes fail with join_code_invalid. */
+    suspend fun joinWithCode(code: String): String {
+        val digits = code.filter { it.isDigit() }
+        if (digits.length != 6) throw IllegalArgumentException("join_code_invalid")
+        val r = remote.rpc("join_household_with_code", row("p_code" to digits))
+        return (r as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNullSafe() ?: throw IllegalArgumentException("join_code_invalid")
+    }
+
+    suspend fun balances(householdId: String) =
+        remote.rpcList<com.promoney.app.data.remote.HouseholdBalanceDto>("household_balances", row("p_household_id" to householdId))
+
+    suspend fun settleUp(householdId: String, toUser: String, amount: BigDecimal, currency: String) {
+        remote.rpc("settle_household_debt", row("p_household_id" to householdId, "p_to_user" to toUser, "p_amount" to amount, "p_currency" to currency, "p_id" to Remote.newId()))
+    }
+
+    suspend fun deleteSharedExpense(e: com.promoney.app.data.remote.SharedExpenseDto) = remote.softDelete("shared_expenses", e.id, e.version)
+    suspend fun renameHousehold(h: HouseholdDto, name: String) = remote.update("households", h.id, h.version, row("name" to name.trim()))
+    suspend fun setMemberRole(m: com.promoney.app.data.remote.HouseholdMemberDto, role: String) = remote.update("household_members", m.id, m.version, row("role" to role))
+    suspend fun removeMember(m: com.promoney.app.data.remote.HouseholdMemberDto) = remote.update("household_members", m.id, m.version, row("status" to "removed"))
+    suspend fun leaveHousehold(m: com.promoney.app.data.remote.HouseholdMemberDto) = remote.update("household_members", m.id, m.version, row("status" to "left"))
 
     private val pendingDir get() = java.io.File(context.filesDir, "pending_receipts").apply { mkdirs() }
 
@@ -123,6 +154,17 @@ class AccountRepository @Inject constructor(
     suspend fun removeAttachment(a: com.promoney.app.data.remote.AttachmentDto) = remote.softDelete("transaction_attachments", a.id, a.version)
 
     /** Version policy for this platform (public, readable before sign-in). */
+    /**
+     * True when the Supabase project is older than this app (app_schema_version() missing or lower than
+     * [REQUIRED_SCHEMA]): the owner has to run setup/supabase-upgrade.sql once. Offline errors are rethrown.
+     */
+    suspend fun serverNeedsUpgrade(): Boolean = try {
+        val v = remote.rpc("app_schema_version")
+        ((v as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() ?: 0) < REQUIRED_SCHEMA
+    } catch (t: io.github.jan.supabase.exceptions.RestException) {
+        if (com.promoney.app.data.ErrorCodes.isMissingOnServer(t)) true else throw t
+    }
+
     suspend fun appConfig(): com.promoney.app.data.remote.AppConfigDto? =
         remote.list<com.promoney.app.data.remote.AppConfigDto>("app_config", live = false) { eq("platform", "android") }.firstOrNull()
 
@@ -172,6 +214,52 @@ class AccountRepository @Inject constructor(
     suspend fun requestDeletion(): String = remote.rpc("request_account_deletion").jsonPrimitive.content
     suspend fun cancelDeletion() { remote.rpc("cancel_account_deletion") }
     /** Erases the signed-in account and all of its data right away (server function, scoped to auth.uid()). */
-    suspend fun deleteAccountNow() { remote.rpc("delete_account_now") }
+    /**
+     * Erases the account and everything in it. The user's files (receipt photos, documents, avatar,
+     * exports, all under "<user id>/") are removed through the Storage API first, then the server
+     * erases every row. A file that cannot be removed does not stop the erase.
+     */
+    suspend fun deleteAccountNow() {
+        remote.userId?.let { uid -> deleteMyFiles(uid) }
+        remote.rpc("delete_account_now")
+        runCatching { pendingDir.deleteRecursively() }
+        runCatching { context.cacheDir.listFiles()?.forEach { it.deleteRecursively() } }
+    }
+
+    /**
+     * "Clear all data": erases the user's money records on the server (accounts, transactions, budgets,
+     * cards, debts, goals, bills, committees…) but keeps the sign-in, profile, settings and family groups.
+     * Receipt photos, documents and exports go too (the profile photo stays). Returns the user id and when it happened.
+     */
+    suspend fun clearMyData(): Pair<String, String> {
+        val uid = remote.userId ?: throw IllegalArgumentException("not_authenticated")
+        deleteMyFiles(uid, listOf("receipts", "documents", "exports"))
+        val at = (remote.rpc("clear_my_data") as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNullSafe()
+            ?: throw IllegalArgumentException("generic")
+        runCatching { pendingDir.deleteRecursively() }
+        return uid to at
+    }
+
+    private suspend fun deleteMyFiles(uid: String, buckets: List<String> = listOf("receipts", "documents", "avatars", "exports")) {
+        for (bucket in buckets) runCatching {
+            val api = remote.client.storage.from(bucket)
+            val paths = mutableListOf<String>()
+            suspend fun walk(prefix: String, depth: Int) {
+                api.list(prefix).forEach { f ->
+                    val path = "$prefix/${f.name}"
+                    if (f.id == null && depth < 3) walk(path, depth + 1) else paths += path   // no id = a folder
+                }
+            }
+            walk(uid, 0)
+            paths.chunked(100).forEach { api.delete(it) }
+        }
+    }
+
+    /** True when this user's 30-day deletion date has passed and the server has now erased the account. */
+    suspend fun processDueDeletion(): Boolean =
+        (remote.rpc("process_due_account_deletions") as? kotlinx.serialization.json.JsonPrimitive)?.content == "true"
 
 }
+
+/** Server schema this app needs (backend/supabase/migrations, public.app_schema_version()). */
+const val REQUIRED_SCHEMA = 2500

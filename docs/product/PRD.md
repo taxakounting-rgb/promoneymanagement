@@ -103,7 +103,7 @@ Month/week/list views of salary, bills, card statement and due dates, loan/EMI i
 Income, expense (by category/merchant/payment method), cash flow, net-worth history, account statements, cards, debts (summary + schedule), budgets, savings, subscriptions, household, and annual tax summary. Every report exports to **PDF, XLSX and CSV**, and the exported figures **must equal the on-screen and stored figures** (verified by test).
 
 ### 5.11 Households (HH)
-Create, invite by email, roles admin/member/viewer, shared expenses (equal / percentage / amount / assigned / pooled), settlements, contributions, shared budgets, household reports, leave/remove. **Personal accounts and transactions are never visible to other members** (verified by the `020_households` test).
+Create, invite with a 6-digit join code (shared on WhatsApp; email invitations remain in the backend), roles admin/member/viewer, shared expenses (equal / percentage / amount / assigned / pooled), settlements, contributions, shared budgets, household reports, leave/remove. **Personal accounts and transactions are never visible to other members** (verified by the `020_households` test).
 
 ### 5.12 Receipts and OCR (OCR)
 Camera or gallery; on-device OCR (ML Kit v2 on Android, Vision on iOS); on the web, in-browser OCR by default, with cloud OCR only on explicit opt-in (D-08). Extracts merchant, amount, date, tax and currency with per-field confidence. A **mandatory review screen** comes before anything is saved (enforced in the DB: an unreviewed OCR result can't be attached to a transaction). Images are compressed (≤ 1600 px, JPEG q80) and uploaded only if the user keeps the receipt.

@@ -1,5 +1,7 @@
 package com.promoney.app.navigation
 
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.navigationBars
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -116,6 +118,7 @@ import com.promoney.app.ui.plan.SavingsFormScreen
 import com.promoney.app.ui.plan.SavingsScreen
 import com.promoney.app.ui.plan.SubscriptionDetailScreen
 import com.promoney.app.ui.plan.SubscriptionFormScreen
+import com.promoney.app.ui.plan.SubscriptionEditScreen
 import com.promoney.app.ui.plan.SubscriptionsScreen
 import com.promoney.app.ui.reports.ExportScreen
 import com.promoney.app.ui.reports.ReportsScreen
@@ -132,6 +135,7 @@ import io.github.jan.supabase.auth.status.SessionStatus
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -157,12 +161,17 @@ class StartViewModel @Inject constructor(
     val prefs: Prefs,
     val pins: PinStore,
     val deepLinks: DeepLinkEvents,
+    private val sync: com.promoney.app.data.sync.SyncEngine,
+    val entitlements: com.promoney.app.data.Entitlements,
 ) : ViewModel() {
+    val session get() = auth.sessionStatus
     val destination = MutableStateFlow<String?>(null)
     /** Set when this version is below app_config.min_supported_version (blocking update screen). */
     val requiredUpdate = MutableStateFlow<com.promoney.app.data.remote.AppConfigDto?>(null)
 
     init {
+        // Maintenance mode and sign-ups (set in the admin panel) are known before anyone signs in.
+        viewModelScope.launch { runCatching { entitlements.refreshPublic() } }
         viewModelScope.launch {
             runCatching { account.appConfig() }.getOrNull()?.let { c ->
                 if (com.promoney.core.ui.AppVersion.check(com.promoney.app.BuildConfig.VERSION_NAME, c.minSupportedVersion, c.latestVersion) ==
@@ -179,16 +188,58 @@ class StartViewModel @Inject constructor(
         }
     }
 
+    /** Another account's data, settings and PIN are cleared before anything of it can show. */
+    private suspend fun claimPhone(newAccount: Boolean) {
+        when (runCatching { sync.ensureOwner(newAccount) }.getOrNull()) {
+            com.promoney.app.data.sync.SyncEngine.OwnerCheck.OTHER_ACCOUNT_WIPED,
+            com.promoney.app.data.sync.SyncEngine.OwnerCheck.UNKNOWN_WIPED -> {
+                runCatching { prefs.clear() }; runCatching { pins.clearPin() }
+                viewModelScope.launch { runCatching { sync.syncOnce() } }
+            }
+            else -> Unit
+        }
+    }
+
+    /** Just signed up: nothing on this phone can belong to the new account. */
+    suspend fun afterSignup() = claimPhone(newAccount = true)
+
     suspend fun postAuthRoute(): String {
-        val profile = runCatching { profiles.profile() }.getOrNull()
-        runCatching {
-            account.registerDevice(prefs.installId(), Build.MANUFACTURER + " " + Build.MODEL, Build.MODEL, Build.VERSION.RELEASE, com.promoney.app.BuildConfig.VERSION_NAME)
+        claimPhone(newAccount = false)
+        // Plan, feature switches and announcements for this account (never holds up the first screen).
+        if (!entitlements.cachedFor(account.userId)) entitlements.clear()
+        viewModelScope.launch { runCatching { entitlements.refresh() } }
+        // Device registration never holds up the first screen.
+        viewModelScope.launch {
+            runCatching {
+                account.registerDevice(prefs.installId(), Build.MANUFACTURER + " " + Build.MODEL, Build.MODEL, Build.VERSION.RELEASE, com.promoney.app.BuildConfig.VERSION_NAME)
+            }
+        }
+        // Only the onboarding check is awaited, and only briefly (it finishes while the splash plays);
+        // on a slow network Home opens and the check is not repeated.
+        val (profile, erased) = kotlinx.coroutines.coroutineScope {
+            val p = async { kotlinx.coroutines.withTimeoutOrNull(1_200) { runCatching { profiles.profile() }.getOrNull() } }
+            // "Delete account" (30 days) whose date has passed: the server erases it now and this phone is cleared.
+            val e = async { kotlinx.coroutines.withTimeoutOrNull(1_200) { runCatching { account.processDueDeletion() }.getOrNull() } == true }
+            p.await() to e.await()
+        }
+        if (erased) {
+            runCatching { auth.signOut() }; runCatching { prefs.clear() }; runCatching { pins.clearPin() }
+            return Routes.LOGIN
         }
         return if (profile != null && profile.onboardingCompletedAt == null) Routes.ONBOARDING else Routes.HOME
     }
 
     fun markEmailVerified() = viewModelScope.launch { runCatching { auth.markEmailVerified() }.onSuccess { com.promoney.app.data.DataBus.changed() } }
-    fun lockAccount() = viewModelScope.launch { auth.lockAccountOnDevice(); prefs.clear(); pins.clearPin() }
+    fun lockAccount() = viewModelScope.launch { auth.lockAccountOnDevice(); prefs.clear(); pins.clearPin(); entitlements.clear() }
+
+    /** Re-reads plan, features and announcements (on app start and every minute while open). */
+    fun refreshEntitlements() = viewModelScope.launch { runCatching { entitlements.refresh() } }
+    fun forgetEntitlements() = entitlements.clear()
+
+    /** The session ended without this phone signing out (expired, revoked, or the account was deleted elsewhere). */
+    fun clearAfterSessionLost() = viewModelScope.launch {
+        runCatching { auth.signOut() }; runCatching { prefs.clear() }; runCatching { pins.clearPin() }; entitlements.clear()
+    }
 }
 
 @Composable
@@ -214,6 +265,7 @@ fun ProMoneyRoot() {
         }
     }
     val forced by start.requiredUpdate.collectAsState()
+    val ent by start.entitlements.state.collectAsState()
     // The animated launch splash plays once per app start, over the app while it loads underneath.
     var splashDone by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     // First launch: ask for notifications (Android 13+) and camera (receipt scan) right after the splash, once per install.
@@ -235,7 +287,13 @@ fun ProMoneyRoot() {
     ProMoneyTheme(darkTheme = dark, paletteId = palette, motion = animationsOn && systemMotion) {
         Box(Modifier.fillMaxSize()) {
             val f = forced
-            if (f != null) com.promoney.app.ui.lock.UpdateRequiredScreen(f) else ProMoneyNavHost(start = start)
+            when {
+                f != null -> com.promoney.app.ui.lock.UpdateRequiredScreen(f)
+                ent.maintenance -> com.promoney.app.ui.lock.MaintenanceScreen(ent.maintenanceMessage, ent.supportEmail) {
+                    scope.launch { runCatching { start.entitlements.refresh() } }
+                }
+                else -> ProMoneyNavHost(start = start)
+            }
             androidx.compose.animation.AnimatedVisibility(!splashDone, enter = androidx.compose.animation.EnterTransition.None,
                 exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(320))) {
                 com.promoney.app.ui.lock.BrandSplash(dark, animationsOn && systemMotion) { splashDone = true }
@@ -266,14 +324,26 @@ fun ProMoneyNavHost(nav: NavHostController = rememberNavController(), start: Sta
         val obs = LifecycleEventObserver { _, e ->
             if (e == Lifecycle.Event.ON_STOP) backgroundedAt = System.currentTimeMillis()
             if (e == Lifecycle.Event.ON_START && backgroundedAt > 0 && System.currentTimeMillis() - backgroundedAt > 60_000) locked = true
-            if (e == Lifecycle.Event.ON_START) SyncWorker.requestNow(context)   // screens update only if the sync brings changes
+            if (e == Lifecycle.Event.ON_START) {
+                // Off the main thread and a moment after the first screen: WorkManager's first call can block while
+                // its database opens, and the sync's network and database work would compete with the first frames.
+                scope.launch(kotlinx.coroutines.Dispatchers.Default) {
+                    runCatching { SyncWorker.requestNow(context, delaySeconds = 2) }   // screens update only if the sync brings changes
+                    runCatching { com.promoney.app.notifications.ReminderWorker.runNow(context) }   // due bills become expenses, today's reminders
+                }
+                start.refreshEntitlements()
+            }
         }
         lifecycle.addObserver(obs); onDispose { lifecycle.removeObserver(obs) }
     }
     // While the app is open, pick up changes made elsewhere (web, another phone) every minute, no manual refresh.
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) { kotlinx.coroutines.delay(60_000); SyncWorker.requestNow(context) }
+            while (true) {
+                kotlinx.coroutines.delay(60_000)
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { runCatching { SyncWorker.requestNow(context) } }
+                start.refreshEntitlements()   // plan, feature switches and announcements changed in the admin panel
+            }
         }
     }
 
@@ -294,12 +364,18 @@ fun ProMoneyNavHost(nav: NavHostController = rememberNavController(), start: Sta
         return
     }
     fun go(route: String) {
+        val ent = start.entitlements.state.value
+        if (!ent.canOpen(route)) {
+            toaster(com.promoney.app.data.FeatureGate.featureFor(route)?.let { com.promoney.app.data.FeatureGate.lockedMessage(it) }
+                ?: "Export is not available on your plan.")
+            return
+        }
         if (route.startsWith("promoney://")) { nav.handleDeepLink(Intent(Intent.ACTION_VIEW, Uri.parse(route))); return }
         nav.navigate(route) { launchSingleTop = true }
     }
     fun back() { nav.popBackStack() }
     fun goAfterAuth() { scope.launch { nav.navigate(start.postAuthRoute()) { popUpTo(0) { inclusive = true } } } }
-    fun signedOut() { nav.navigate(Routes.LOGIN) { popUpTo(0) { inclusive = true } } }
+    fun signedOut() { start.forgetEntitlements(); nav.navigate(Routes.LOGIN) { popUpTo(0) { inclusive = true } } }
 
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
@@ -314,27 +390,32 @@ fun ProMoneyNavHost(nav: NavHostController = rememberNavController(), start: Sta
                     onAdd = { go(R.txnNew("expense")) })
             },
         ) { pad ->
-            Box(Modifier.padding(bottom = if (showBar) pad.calculateBottomPadding() else androidx.compose.ui.unit.Dp(0f))) {
+            // The bar already covers the phone's navigation-bar area, so mark that space as used:
+            // screens inside (with their own Scaffold) must not add it a second time, which left a
+            // gap above the bar whose size changed from phone to phone (gesture vs 3-button nav).
+            val barPad = androidx.compose.foundation.layout.PaddingValues(bottom = if (showBar) pad.calculateBottomPadding() else androidx.compose.ui.unit.Dp(0f))
+            Box(Modifier.padding(barPad).consumeWindowInsets(barPad)
+                .let { if (showBar) it.consumeWindowInsets(androidx.compose.foundation.layout.WindowInsets.navigationBars) else it }) {
                 val motion = com.promoney.app.ui.theme.LocalMotion.current
                 NavHost(
                     navController = nav, startDestination = first,
                     // Every screen fades in while sliding up a little (0.22 s, ease). Leaving screens just fade.
                     enterTransition = {
                         if (!motion) androidx.compose.animation.EnterTransition.None
-                        else androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
-                            androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { it / 24 }
+                        else androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(170, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
+                            androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(170, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { it / 24 }
                     },
-                    exitTransition = { if (!motion) androidx.compose.animation.ExitTransition.None else androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160)) },
+                    exitTransition = { if (!motion) androidx.compose.animation.ExitTransition.None else androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(110)) },
                     popEnterTransition = {
                         if (!motion) androidx.compose.animation.EnterTransition.None
-                        else androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)) +
-                            androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(220)) { it / 24 }
+                        else androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(170)) +
+                            androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(170)) { it / 24 }
                     },
-                    popExitTransition = { if (!motion) androidx.compose.animation.ExitTransition.None else androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160)) },
+                    popExitTransition = { if (!motion) androidx.compose.animation.ExitTransition.None else androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(110)) },
                 ) {
                     composable(Routes.WELCOME) { WelcomeSlides { scope.launch { start.prefs.setWelcomeSeen() }; nav.navigate(Routes.SIGNUP) { popUpTo(0) { inclusive = true } } } }
                     composable(Routes.SIGNUP) {
-                        SignupScreen(onSignedIn = { nav.navigate(Routes.ONBOARDING) { popUpTo(0) { inclusive = true } } }, onGoToLogin = { nav.navigate(Routes.LOGIN) }, onLegal = { go(it) })
+                        SignupScreen(onSignedIn = { scope.launch { start.afterSignup(); nav.navigate(Routes.ONBOARDING) { popUpTo(0) { inclusive = true } } } }, onGoToLogin = { nav.navigate(Routes.LOGIN) }, onLegal = { go(it) })
                     }
                     composable(Routes.LOGIN) { LoginScreen(onSignedIn = { goAfterAuth() }, onGoToSignup = { nav.navigate(Routes.SIGNUP) }, onForgot = { nav.navigate(Routes.FORGOT) }) }
                     composable(Routes.FORGOT) { ForgotPasswordScreen(onBack = { back() }) }
@@ -375,11 +456,19 @@ fun ProMoneyNavHost(nav: NavHostController = rememberNavController(), start: Sta
                     composable(R.CARDS) { CardsScreen(::back, ::go) }
                     composable("card/{id}", deepLinks = listOf(navDeepLink { uriPattern = "promoney://cards/{id}" })) { e -> CardDetailScreen(e.arguments!!.getString("id")!!, ::back, ::go) }
                     composable(R.EMIS) { EmiListScreen(::back, ::go) }
-                    composable("emi/new/{cardId}") { e -> EmiFormScreen(e.arguments!!.getString("cardId")!!, ::back) }
+                    composable("emi/new/{cardId}") { e -> EmiFormScreen(e.arguments!!.getString("cardId")!!, ::back, ::go) }
                     composable("emi/{id}", deepLinks = listOf(navDeepLink { uriPattern = "promoney://emi/{id}" })) { e -> EmiDetailScreen(e.arguments!!.getString("id")!!, ::back) }
+
+                    composable(R.COMMITTEES) { com.promoney.app.ui.plan.CommitteesScreen(::back, ::go) }
+                    composable(R.COMMITTEE_NEW) { com.promoney.app.ui.plan.CommitteeFormScreen(::back, ::go) }
+                    composable("committee/{id}", deepLinks = listOf(navDeepLink { uriPattern = "promoney://committees/{id}" })) { e ->
+                        com.promoney.app.ui.plan.CommitteeDetailScreen(e.arguments!!.getString("id")!!, ::back, ::go)
+                    }
+                    composable("committee/{id}/edit") { e -> com.promoney.app.ui.plan.CommitteeFormScreen(::back, ::go, e.arguments!!.getString("id")) }
 
                     composable(R.DEBTS) { DebtsScreen(::back, ::go) }
                     composable(R.DEBT_NEW) { DebtFormScreen(::back) }
+                    composable("debt/{id}/edit") { e -> DebtFormScreen(::back, e.arguments!!.getString("id")) }
                     composable("debt/{id}/schedule") { e -> DebtScheduleScreen(e.arguments!!.getString("id")!!, ::back) }
                     composable("debt/{id}", deepLinks = listOf(navDeepLink { uriPattern = "promoney://debts/{id}" })) { e -> DebtDetailScreen(e.arguments!!.getString("id")!!, ::back, ::go) }
                     composable(R.PAYOFF) { PayoffScreen(::back) }
@@ -391,10 +480,12 @@ fun ProMoneyNavHost(nav: NavHostController = rememberNavController(), start: Sta
 
                     composable(R.BILLS) { BillsScreen(::back, ::go) }
                     composable(R.BILL_NEW) { BillFormScreen(::back) }
-                    composable("bill/{id}", deepLinks = listOf(navDeepLink { uriPattern = "promoney://bills/{id}" })) { e -> BillDetailScreen(e.arguments!!.getString("id")!!, ::back) }
+                    composable("bill/{id}", deepLinks = listOf(navDeepLink { uriPattern = "promoney://bills/{id}" })) { e -> val id = e.arguments!!.getString("id")!!; BillDetailScreen(id, ::back) { go(R.billEdit(id)) } }
+                    composable("bill/{id}/edit") { e -> BillFormScreen(::back, e.arguments!!.getString("id")) }
                     composable(R.SUBS) { SubscriptionsScreen(::back, ::go) }
                     composable(R.SUB_NEW) { SubscriptionFormScreen(::back) }
-                    composable("subscription/{id}", deepLinks = listOf(navDeepLink { uriPattern = "promoney://subscriptions/{id}" })) { e -> SubscriptionDetailScreen(e.arguments!!.getString("id")!!, ::back) }
+                    composable("subscription/{id}", deepLinks = listOf(navDeepLink { uriPattern = "promoney://subscriptions/{id}" })) { e -> val id = e.arguments!!.getString("id")!!; SubscriptionDetailScreen(id, ::back) { go(R.subscriptionEdit(id)) } }
+                    composable("subscription/{id}/edit") { e -> SubscriptionEditScreen(e.arguments!!.getString("id")!!, ::back) }
                     composable(R.RECURRING, deepLinks = listOf(navDeepLink { uriPattern = "promoney://recurring" })) { RecurringScreen(::back, ::go) }
                     composable(R.RECURRING_NEW) { RecurringFormScreen(::back) }
                     composable(R.CALENDAR, deepLinks = listOf(navDeepLink { uriPattern = "promoney://calendar" })) { CalendarScreen(::back, ::go) }
@@ -407,7 +498,7 @@ fun ProMoneyNavHost(nav: NavHostController = rememberNavController(), start: Sta
                     composable(R.SETTINGS) { SettingsScreen(::back, ::go) }
                     composable(R.SECURITY, deepLinks = listOf(navDeepLink { uriPattern = "promoney://security" })) { SecurityScreen(::back, ::signedOut) }
                     composable(R.PROFILE) { ProfileScreen(::back, ::go, ::signedOut) }
-                    composable(R.PRIVACY) { PrivacyScreen(::back, ::signedOut) }
+                    composable(R.PRIVACY) { PrivacyScreen(::back, ::signedOut, cleared = { nav.navigate(Routes.ONBOARDING) { popUpTo(0) { inclusive = true } } }) }
                     composable(R.ABOUT) { AboutScreen(::back, ::go) }
                     composable(R.PRIVACY_POLICY) { com.promoney.app.ui.more.PrivacyPolicyScreen(::back) }
                     composable(R.TERMS) { com.promoney.app.ui.more.TermsScreen(::back) }
@@ -420,10 +511,37 @@ fun ProMoneyNavHost(nav: NavHostController = rememberNavController(), start: Sta
         }
 
         val authed = route != null && route !in setOf(Routes.WELCOME, Routes.SIGNUP, Routes.LOGIN, Routes.FORGOT, Routes.RESET)
+        val ent by start.entitlements.state.collectAsState()
+        // A screen switched off in the admin panel (also when reached by a notification or link) closes with a note.
+        LaunchedEffect(route, ent) {
+            val r = route ?: return@LaunchedEffect
+            if (authed && !ent.canOpen(r)) {
+                toaster(com.promoney.app.data.FeatureGate.featureFor(r)?.let { com.promoney.app.data.FeatureGate.lockedMessage(it) }
+                    ?: "Export is not available on your plan.")
+                if (!nav.popBackStack()) nav.navigate(R.HOME) { popUpTo(0) { inclusive = true } }
+            }
+        }
+        // Blocked from the admin panel: this phone signs out.
+        LaunchedEffect(ent.blocked, authed) {
+            if (ent.blocked && authed) {
+                toaster("This account is blocked. Contact support" + (ent.supportEmail.takeIf { it.isNotBlank() }?.let { " at $it" } ?: "") + ".")
+                start.clearAfterSessionLost(); signedOut()
+            }
+        }
+        // Signed out from anywhere (another phone deleted the account, the session was revoked or expired):
+        // clear this phone and go to Login instead of showing the old figures.
+        val session by start.session.collectAsState()
+        LaunchedEffect(session is SessionStatus.NotAuthenticated, authed) {
+            if (session is SessionStatus.NotAuthenticated && authed) { start.clearAfterSessionLost(); signedOut() }
+        }
         if (lockOn && start.pins.hasPin && locked && authed) {
             LockScreen(bio, onUnlocked = { locked = false }, onAccountLocked = {
                 start.lockAccount(); locked = false
                 toaster("Too many wrong PINs. This device was signed out; sign in with your password.")
+                signedOut()
+            }, onForgot = {
+                start.lockAccount(); locked = false
+                toaster("Signed out. Sign in with your password, then set a new PIN.")
                 signedOut()
             })
         }

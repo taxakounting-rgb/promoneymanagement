@@ -169,13 +169,19 @@ fun TxnFormScreen(back: () -> Unit, initialKind: String = "expense", editId: Str
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             if (ocrJson != null) Text("Scanned receipt — check every field before saving.", color = LocalFinanceColors.current.warning)
             if (editId == null && refundOf == null) {
-                // Expense (default) or Income. Transfers between accounts live on the account screens, not here.
-                com.promoney.app.ui.components.SegmentedControl(listOf("Expense", "Income"), if (kind == "income") 1 else 0) { i ->
+                com.promoney.app.ui.components.SegmentedControl(listOf("Expense", "Income", "Transfer"), when (kind) { "income" -> 1; "transfer" -> 2; else -> 0 }) { i ->
                     when (i) {
-                        0 -> if (kind != "expense") { kind = "expense"; categoryId = null }
-                        1 -> if (kind != "income") { kind = "income"; categoryId = null }
+                        0 -> if (kind != "expense") { kind = "expense"; categoryId = null; error = null }
+                        1 -> if (kind != "income") { kind = "income"; categoryId = null; error = null }
+                        2 -> { kind = "transfer"; error = null }
                     }
                 }
+            }
+            if (kind == "transfer" && editId == null && refundOf == null) {
+                // Between your own accounts (or paying a card): not income or expense.
+                TransferFields(back, presetTo = null)
+                Spacer(Modifier.height(24.dp))
+                return@Column
             }
             BigAmountInput(amount, { amount = it; error = null }, txnCurrency)
             com.promoney.app.ui.components.PlainCard {

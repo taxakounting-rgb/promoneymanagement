@@ -38,3 +38,6 @@ backend/supabase/.temp/
 .vscode/*
 !.vscode/extensions.json
 testing/e2e/node_modules/
+
+# TypeScript incremental build info
+*.tsbuildinfo

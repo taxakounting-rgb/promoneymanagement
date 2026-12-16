@@ -15,7 +15,7 @@ The full threat model, auth design and controls are in [security/auth-design.md]
 |---|---|
 | Transport | TLS 1.2+ (Supabase, Vercel); HSTS preload on web |
 | Web tokens | httpOnly, Secure cookies via `@supabase/ssr` (SameSite=Lax, D-09); session validated with `getUser()` on every request |
-| Android tokens | `EncryptedSharedPreferences` with an Android-Keystore master key; excluded from backups; `FLAG_SECURE` |
+| Android tokens | `EncryptedSharedPreferences` with an Android-Keystore master key; excluded from backups. Screenshots are allowed (owner decision, 0.7.0) |
 | iOS tokens | Keychain (supabase-swift `KeychainLocalStorage`), never UserDefaults |
 | Database | RLS on every table, column-level grants, no client DELETE, composite ownership FKs, server-only tables, `security definer` functions with empty `search_path` |
 | Files | Private buckets + 1 h signed URLs; Cloudinary receipts with authenticated delivery; avatars public, 5 MB limit |
@@ -27,3 +27,13 @@ The full threat model, auth design and controls are in [security/auth-design.md]
 * Audit log of sensitive actions (login, password change, device add/remove, export, deletion request…), 2-year retention; notifications 30 days.
 * Account deletion: 30-day recovery window (`request_account_deletion` / `cancel_account_deletion`), then hard erase (job: backlog PRIV-3); or immediately with `delete_account_now()` (security definer, scoped to `auth.uid()`; shared households are handed to the next member). Storage objects are removed by the purge job.
 * Data export (ZIP within 24 h): `/v1/reports/*` + `user_data_exports` (Phase 5).
+
+
+## Admin panel (`apps/admin`)
+- Uses only the public URL and anon key; the service-role key is never in the panel or any app.
+- Admin tables (`platform_admins`, plans, payments, announcements, settings, audit log) are in the `private` schema, which the API does not expose, with RLS on and no grants to `anon` or `authenticated`.
+- Every admin action is a `public.admin_*` SECURITY DEFINER function with `search_path = ''` that checks the caller's role (owner > admin > support) and writes `private.admin_audit_log`.
+- An owner cannot be blocked or deleted from the panel, and nobody can change their own role.
+- **Users' financial data:** an admin (not support) can view a user's accounts, last 100 transactions, budgets, debts, bills and subscriptions only after typing a reason; the view and the reason are logged as `view_financial_data`. The privacy policy should say that authorised staff can view account data to give support, and that each view is recorded.
+- Payment references that look like card numbers are refused by a check constraint; no card number, CVV or PIN is stored.
+- Feature switches are enforced by the apps (screens close); the database does not refuse data for a switched-off feature.

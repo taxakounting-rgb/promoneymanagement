@@ -44,6 +44,7 @@ class Repos @Inject constructor(
     val reports: com.promoney.app.data.repo.ReportsRepository,
     val notifications: com.promoney.app.data.local.NotificationDao,
     val outbox: com.promoney.app.data.local.OutboxDao,
+    val entitlements: com.promoney.app.data.Entitlements,
 ) : ViewModel() {
     /** Runs a write; reports an error code (or null) to [done] on the main thread. */
     fun write(done: (String?) -> Unit = {}, block: suspend () -> Unit) {
@@ -60,26 +61,17 @@ fun repos(): Repos = hiltViewModel()
 
 class Loader<T>(val state: Load<T>, val refreshing: Boolean, val refresh: () -> Unit)
 
-/** Last good result per loader (and keys), so a screen you come back to shows its data at once instead of a spinner. */
-private object LoadCache {
-    private val map = object : LinkedHashMap<String, Any?>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Any?>?) = size > 120
-    }
-    @Synchronized fun get(k: String): Load.Ready<Any?>? = if (map.containsKey(k)) Load.Ready(map[k]) else null
-    @Synchronized fun put(k: String, v: Any?) { map[k] = v }
-}
-
 /**
  * Loads [fetch] when [keys] change. The last result is shown immediately when you come back to
- * a screen, and it reloads quietly (keeping the content) whenever data changes anywhere in the
+ * a screen (even as a new instance), and it reloads quietly (keeping the content) whenever data changes anywhere in the
  * app ([com.promoney.app.data.DataBus]): after a save, a sync or returning to the app.
  * refresh() reloads on demand (pull-to-refresh).
  */
 @Composable
-fun <T> rememberLoad(vararg keys: Any?, fetch: suspend () -> T): Loader<T> {
-    val id = androidx.compose.runtime.saveable.rememberSaveable { java.util.UUID.randomUUID().toString() }
-    return loadWithCache(id, keys, fetch)
-}
+fun <T> rememberLoad(vararg keys: Any?, fetch: suspend () -> T): Loader<T> =
+    // Each call site compiles to its own lambda class, so its name + keys identifies "this screen's data"
+    // for the whole app run: opening a screen again shows its last figures at once and refreshes quietly.
+    loadWithCache(fetch.javaClass.name, keys, fetch)
 
 /**
  * Like [rememberLoad], but the last result is kept under a fixed [cacheId] for the whole app run,
@@ -93,7 +85,7 @@ fun <T> rememberStableLoad(cacheId: String, vararg keys: Any?, fetch: suspend ()
 @Composable
 private fun <T> loadWithCache(id: String, keys: Array<out Any?>, fetch: suspend () -> T): Loader<T> {
     val cacheKey = id + "|" + keys.joinToString("|")
-    var state: Load<T> by remember(*keys) { mutableStateOf((LoadCache.get(cacheKey) as Load<T>?) ?: Load.Loading) }
+    var state: Load<T> by remember(*keys) { mutableStateOf((com.promoney.app.data.LoadCache.get(cacheKey) as Load<T>?) ?: Load.Loading) }
     var tick by remember(*keys) { mutableIntStateOf(0) }
     var handledTick by remember(*keys) { mutableIntStateOf(0) }
     var refreshing by remember(*keys) { mutableStateOf(false) }
@@ -106,7 +98,7 @@ private fun <T> loadWithCache(id: String, keys: Array<out Any?>, fetch: suspend 
         val next = load { fetch() }
         // A failed background reload (e.g. offline) keeps what is on screen.
         if (next is Load.Ready || state !is Load.Ready) state = next
-        if (next is Load.Ready) LoadCache.put(cacheKey, next.value)
+        if (next is Load.Ready) com.promoney.app.data.LoadCache.put(cacheKey, next.value)
         refreshing = false
     }
     return Loader(state, refreshing) { tick++ }

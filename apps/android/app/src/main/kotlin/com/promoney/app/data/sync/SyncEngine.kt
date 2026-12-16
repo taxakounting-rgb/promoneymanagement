@@ -59,6 +59,12 @@ class SyncEngine @Inject constructor(
     }
 
     private val mutex = Mutex()
+    private val ownerMutex = Mutex()
+    /** Bumped by [wipe]: a sync cycle that started before it must not write anything afterwards. */
+    @Volatile private var generation = 0
+    private var cycleGeneration = 0
+    private class StaleSync : RuntimeException("local data was wiped during sync")
+    private fun ensureCurrent() { if (cycleGeneration != generation) throw StaleSync() }
     /** Rows pushed or pulled in the current cycle. */
     private var touched = 0
     private val _status = MutableStateFlow<Status>(Status.Idle)
@@ -68,12 +74,25 @@ class SyncEngine @Inject constructor(
     val lastSyncedAt = db.kv().observe(KEY_LAST_SYNC)
 
     /** One full cycle. Returns true when everything that can be synced was synced. */
-    suspend fun syncOnce(): Boolean = mutex.withLock {
+    suspend fun syncOnce(): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        // Never send or pull until this phone's data is known to belong to the signed-in account.
+        if (remote.userId != null && ensureOwner() == OwnerCheck.UNVERIFIED) return@withContext false
+        // "Clear all data" on any phone: copies made before it are dropped, unsent changes included.
+        remote.userId?.let { uid -> clearedSince(uid)?.let { afterClear(uid, it) } }
+        mutex.withLock { syncLocked() }
+    }
+
+    // Runs off the main thread: parsing and saving pulled rows never blocks the UI (smooth start-up).
+    private suspend fun syncLocked(): Boolean {
         if (remote.userId == null) return false
+        cycleGeneration = generation
         _status.value = Status.Syncing
         return try {
             db.outbox().resetInFlight()   // after a crash nothing is in flight (idempotency makes resend safe)
+            db.outbox().unparkConflicts()
+            repairAccountAmount()
             touched = 0
+            ensureCurrent()
             val pushedAll = push()
             pull()
             refreshBalances()
@@ -84,6 +103,9 @@ class SyncEngine @Inject constructor(
             pushedAll
         } catch (c: CancellationException) {
             throw c
+        } catch (s: StaleSync) {
+            _status.value = Status.Idle
+            false
         } catch (t: Throwable) {
             val code = ErrorCodes.from(t)
             _status.value = when (code) {
@@ -92,6 +114,24 @@ class SyncEngine @Inject constructor(
                 else -> Status.Error(code, db.outbox().nextAttempt())
             }
             false
+        }
+    }
+
+    /**
+     * Edits saved by 0.7.0 and earlier sent a new amount without account_amount, which the server
+     * refuses (account_amount_mismatch). Add the matching account_amount and send them again.
+     */
+    private suspend fun repairAccountAmount() {
+        for (e in db.outbox().stuckWith("account_amount_mismatch")) {
+            if (e.op != "update" || e.target != "transactions") continue
+            val body = json.parseToJsonElement(e.payload).jsonObject
+            val local = db.ledger().transaction(e.recordId)
+            val amount = body["amount"] ?: local?.amount?.let { kotlinx.serialization.json.JsonPrimitive(java.math.BigDecimal(it)) } ?: continue
+            val accountId = (body["account_id"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: local?.accountId
+            val sameCurrency = local != null && accountId != null && db.ledger().account(accountId)?.currencyCode == local.currencyCode
+            if (!sameCurrency) continue
+            val fixed = kotlinx.serialization.json.JsonObject(body + ("account_amount" to amount))
+            db.outbox().upsert(e.copy(payload = fixed.toString(), state = Outbox.State.PENDING.name, attempts = 0, nextAttemptAt = 0, errorCode = null))
         }
     }
 
@@ -104,6 +144,7 @@ class SyncEngine @Inject constructor(
             val batch = db.outbox().ready(System.currentTimeMillis())
             if (batch.isEmpty()) break
             for (e in batch) {
+                ensureCurrent()
                 db.outbox().upsert(e.copy(state = Outbox.State.IN_FLIGHT.name))
                 val response = execute(e)
                 when (val state = Outbox.onResponse(response)) {
@@ -156,26 +197,24 @@ class SyncEngine @Inject constructor(
         }
     }
 
-    /** 409: fetch the server row, three-way merge; money clashes are parked for the user (D-03). */
+    /**
+     * 409 (the row changed on the server since this device last saw it): your edit is applied on top of the
+     * latest server version. Fields you did not touch keep the server's values, fields you changed take yours —
+     * no "needs your decision" step. Deleted-on-server rows and repeated clashes are the only things parked.
+     */
     private suspend fun resolveConflict(e: OutboxEntity) {
-        if (e.op != "update" || e.base == null) {
+        if ((e.op != "update" && e.op != "delete") || e.attempts >= 5) {
             db.outbox().upsert(e.copy(state = Outbox.State.PARKED.name, errorCode = "version_conflict")); return
         }
         val server = remote.client.postgrestRow(e.target, e.recordId)
-        if (server == null || server["deleted_at"] !is JsonNull && server["deleted_at"] != null) {
+        val deleted = server == null || (server["deleted_at"] != null && server["deleted_at"] !is JsonNull)
+        if (deleted) {
+            if (e.op == "delete") { db.outbox().delete(e.entryId); db.ledger().confirm(e.recordId); return }   // already gone: done
             db.outbox().upsert(e.copy(state = Outbox.State.PARKED.name, errorCode = "deleted_on_server")); return
         }
-        val base = json.parseToJsonElement(e.base).jsonObject.flat()
-        val client = base + json.parseToJsonElement(e.payload).jsonObject.flat()
-        val merge = Outbox.merge(base, server.flat(), client)
-        val serverVersion = server["version"]?.jsonPrimitive?.long?.toInt() ?: 1
-        if (merge.merged == null) {
-            db.outbox().upsert(e.copy(state = Outbox.State.PARKED.name, errorCode = "financial_field_conflict:" + merge.parkedFields.joinToString(",")))
-        } else {
-            val changed = json.parseToJsonElement(e.payload).jsonObject
-            db.outbox().upsert(e.copy(state = Outbox.State.PENDING.name, version = serverVersion, attempts = 0, nextAttemptAt = 0,
-                base = server.toString(), payload = changed.toString()))
-        }
+        val serverVersion = server!!["version"]?.jsonPrimitive?.long?.toInt() ?: 1
+        db.outbox().upsert(e.copy(state = Outbox.State.PENDING.name, version = serverVersion, attempts = e.attempts + 1, nextAttemptAt = 0,
+            base = if (e.op == "update") server.toString() else e.base, errorCode = null))
     }
 
     private fun JsonObject.flat(): Map<String, Any?> = mapValues { (_, v) -> if (v is JsonPrimitive) v.contentOrNull else v.toString() }
@@ -192,6 +231,7 @@ class SyncEngine @Inject constructor(
             val changes = page["changes"]?.jsonArray ?: JsonArray(emptyList())
             val next = page["next_cursor"]?.jsonPrimitive?.long ?: cursor
             db.withTransaction {
+                ensureCurrent()   // inside the transaction: either it commits before a wipe, or it sees the wipe and writes nothing
                 for (c in changes) apply(c.jsonObject)
                 db.kv().put(KvEntity(key, next.toString()))   // cursor moves only with its data (invariant 5)
             }
@@ -225,7 +265,10 @@ class SyncEngine @Inject constructor(
 
     private suspend fun refreshBalances() {
         val rows = remote.list<AccountBalanceDto>("account_balances", live = false)
-        rows.forEach { db.ledger().setBalance(it.accountId, it.balance.toPlainString()) }
+        db.withTransaction {
+            ensureCurrent()
+            rows.forEach { db.ledger().setBalance(it.accountId, it.balance.toPlainString()) }
+        }
     }
 
     /** User chose "retry" on a parked/rejected change. */
@@ -245,11 +288,93 @@ class SyncEngine @Inject constructor(
         }
     }
 
-    /** Wipes local data (sign-out of a different user, or the 10th failed PIN). */
-    suspend fun wipe() = db.clearAllTables()
+    /**
+     * Wipes local data (sign-out, account deleted, another account signs in, or the 10th failed PIN).
+     * A sync still running for the previous account stops before writing anything more.
+     */
+    suspend fun wipe() = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        generation++
+        com.promoney.app.data.LoadCache.clear()
+        // Give a running cycle a moment to notice and stop; its writes are refused either way.
+        kotlinx.coroutines.withTimeoutOrNull(3_000) { mutex.withLock { } }
+        db.clearAllTables()
+        com.promoney.app.data.LoadCache.clear()
+    }
+
+    /**
+     * The data on this phone belongs to one account. It is checked before anything is shown or synced:
+     *  - a different account than the one recorded  -> wiped;
+     *  - no account recorded (data from an older version) -> the server is asked whether the local
+     *    accounts are visible to the signed-in user; if none are, the data belongs to someone else and
+     *    is wiped, unsent changes included (they could never be sent under this account anyway);
+     *  - the server cannot be reached to decide -> UNVERIFIED: nothing is wiped or synced yet.
+     */
+    suspend fun ensureOwner(newAccount: Boolean = false): OwnerCheck = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        ownerMutex.withLock { checkOwner(newAccount) }
+    }
+
+    private suspend fun checkOwner(newAccount: Boolean): OwnerCheck {
+        val uid = remote.userId ?: return OwnerCheck.SAME
+        val owner = db.kv().get(KEY_OWNER)
+        if (owner == uid) return OwnerCheck.SAME
+        // A brand-new account owns nothing on this phone yet; another account recorded is never kept.
+        if (owner != null || newAccount) {
+            wipe(); db.kv().put(KvEntity(KEY_OWNER, uid))
+            return OwnerCheck.OTHER_ACCOUNT_WIPED
+        }
+        val local = db.ledger().accounts().map { it.id }
+        if (local.isEmpty()) {
+            // Nothing to show from anyone; leftovers (outbox, notifications) still go.
+            wipe(); db.kv().put(KvEntity(KEY_OWNER, uid))
+            return OwnerCheck.SAME
+        }
+        val mine = run {
+            val seen = runCatching { visibleAccounts(local.take(100)) }.getOrElse { e ->
+                if (e is CancellationException) throw e
+                return OwnerCheck.UNVERIFIED
+            }
+            seen.isNotEmpty()
+        }
+        if (!mine) wipe()
+        db.kv().put(KvEntity(KEY_OWNER, uid))
+        return if (mine) OwnerCheck.SAME else OwnerCheck.UNKNOWN_WIPED
+    }
+
+    /**
+     * When the user last used "Clear all data", if this phone has not caught up with it yet (null otherwise,
+     * and when the server cannot be asked: the check simply runs again on the next sync).
+     */
+    private suspend fun clearedSince(uid: String): String? {
+        val server = runCatching {
+            val res = remote.client.from("profiles").select(io.github.jan.supabase.postgrest.query.Columns.raw("data_cleared_at")) { filter { eq("id", uid) } }
+            ((Json.parseToJsonElement(res.data) as? JsonArray)?.firstOrNull()?.jsonObject?.get("data_cleared_at") as? JsonPrimitive)?.contentOrNull
+        }.getOrNull() ?: return null
+        return server.takeIf { db.kv().get(clearedKey(uid)) != it }
+    }
+
+    /** After "Clear all data" (here or on another phone): this phone starts again from the server's fresh state. */
+    suspend fun afterClear(uid: String, clearedAt: String) {
+        wipe()
+        db.kv().put(KvEntity(KEY_OWNER, uid))
+        db.kv().put(KvEntity(clearedKey(uid), clearedAt))
+    }
+
+    private fun clearedKey(uid: String) = "data_cleared:$uid"
+
+    /** Which of these account ids the signed-in user can see on the server (deleted ones included). */
+    private suspend fun visibleAccounts(ids: List<String>): Set<String> {
+        val res = remote.client.from("accounts").select(io.github.jan.supabase.postgrest.query.Columns.raw("id")) {
+            filter { isIn("id", ids) }
+        }
+        return (Json.parseToJsonElement(res.data) as? JsonArray).orEmpty()
+            .mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.contentOrNull }.toSet()
+    }
+
+    enum class OwnerCheck { SAME, UNKNOWN_WIPED, OTHER_ACCOUNT_WIPED, UNVERIFIED }
 
     companion object {
         const val KEY_LAST_SYNC = "last_synced_at"
+        const val KEY_OWNER = "data_owner_v2"
     }
 }
 

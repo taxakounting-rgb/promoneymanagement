@@ -9,6 +9,9 @@ import com.promoney.app.data.remote.row
 import com.promoney.core.finance.Recurrence
 import java.math.BigDecimal
 import java.time.LocalDate
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.serialization.json.JsonObject
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -35,11 +38,12 @@ class AutomationRepository @Inject constructor(private val remote: Remote, priva
     suspend fun createRule(name: String, type: String, frequency: String, start: LocalDate, end: LocalDate?, interval: Int?, unit: String?,
                            kind: String?, accountId: String?, amount: BigDecimal?, currency: String?, categoryId: String?, description: String?,
                            autoPost: Boolean = false): String {
+        // interval_count is NOT NULL (default 1): sending JSON null would override the default and fail the insert.
         val id = Remote.newId()
         val first = Recurrence.next(Recurrence.Rule(Recurrence.Frequency.of(frequency), start, end, interval ?: 1,
             unit?.let { u -> Recurrence.Unit.entries.first { it.apiValue == u } }), start)
         remote.insert("recurring_rules", row("id" to id, "name" to name, "rule_type" to type, "frequency" to frequency, "start_date" to start.toString(),
-            "end_date" to end?.toString(), "interval_count" to interval, "interval_unit" to unit, "kind" to kind, "account_id" to accountId,
+            "end_date" to end?.toString(), "interval_count" to (interval ?: 1), "interval_unit" to unit, "kind" to kind, "account_id" to accountId,
             "amount" to amount, "currency_code" to currency, "category_id" to categoryId, "description" to description, "auto_post" to autoPost,
             "next_occurrence" to first?.toString()))
         return id
@@ -56,11 +60,6 @@ class AutomationRepository @Inject constructor(private val remote: Remote, priva
         remote.update("recurring_rules", r.id, r.version, row("next_occurrence" to after?.toString(), "last_generated" to cur.toString()))
     }
 
-    /** Edit "this and future" = change the rule from today; past posted transactions are untouched. */
-    suspend fun editFuture(r: RecurringRuleDto, amount: BigDecimal?, description: String?, frequency: String, accountId: String?, categoryId: String?) =
-        remote.update("recurring_rules", r.id, r.version, row("amount" to amount, "description" to description, "frequency" to frequency,
-            "account_id" to accountId, "category_id" to categoryId))
-
     /** Post the due occurrence now as a real transaction and advance the rule. */
     suspend fun postNow(r: RecurringRuleDto) {
         val due = r.nextOccurrence?.let(LocalDate::parse) ?: nextDue(r) ?: return
@@ -76,20 +75,154 @@ class AutomationRepository @Inject constructor(private val remote: Remote, priva
 
     suspend fun createBill(name: String, type: String, amount: BigDecimal?, currency: String, accountId: String?, categoryId: String?,
                            frequency: String, firstDue: LocalDate, consumerRef: String?, reminderDays: List<Int>): String {
-        val ruleId = createRule(name, "bill", frequency, firstDue, null, null, null, "expense", accountId, amount, currency, categoryId, name)
+        // A bill without a fixed amount is a reminder-only schedule (the database requires an amount on posting rules).
+        val ruleId = createRule(name, if (amount == null) "reminder" else "bill", frequency, firstDue, null, null, null, "expense", accountId, amount, currency, categoryId, name)
         val id = Remote.newId()
         remote.insert("bills", row("id" to id, "name" to name, "bill_type" to type, "expected_amount" to amount, "currency_code" to currency,
             "account_id" to accountId, "category_id" to categoryId, "recurring_rule_id" to ruleId, "consumer_ref" to consumerRef, "reminder_days" to reminderDays))
         return id
     }
 
-    /** Pay a bill = record the expense and advance its schedule. */
+    /** Pay a bill = record the expense for its next unpaid due date and advance its schedule. */
     suspend fun payBill(b: BillDto, amount: BigDecimal, accountId: String, date: LocalDate) {
-        ledger.addTransaction(LedgerRepository.NewTxn("expense", accountId, amount, b.currencyCode, date, b.categoryId, b.name, source = "recurring"))
-        rule(b.recurringRuleId)?.let { skipNext(it) }
+        val r = rule(b.recurringRuleId) ?: throw IllegalArgumentException("not_found")
+        markPaid(r, amount, accountId, b.currencyCode, b.categoryId, b.name, date)
     }
 
-    suspend fun setBillStatus(b: BillDto, status: String) = remote.update("bills", b.id, b.version, row("status" to status))
+    /** Pay a subscription's next renewal now (one tap): same as a bill. */
+    suspend fun paySubscription(s: SubscriptionDto, amount: BigDecimal, accountId: String, date: LocalDate) {
+        val r = rule(s.recurringRuleId) ?: throw IllegalArgumentException("not_found")
+        markPaid(r, amount, accountId, s.currencyCode, r.categoryId, s.name, date)
+    }
+
+    /** The next unpaid due date of a bill/subscription schedule (can be in the past when overdue). */
+    fun billDue(r: RecurringRuleDto, today: LocalDate = LocalDate.now()): LocalDate? {
+        if (r.status != "active") return null
+        val paused = r.pausedUntil?.let(LocalDate::parse)?.plusDays(1)
+        val next = r.nextOccurrence?.let(LocalDate::parse) ?: return nextDue(r, today)
+        return if (paused != null && next < paused) Recurrence.next(toRule(r), paused) else next
+    }
+
+    /** One id per (schedule, due date): a retry, a second device or the automatic run can never record it twice. */
+    private fun occurrenceId(ruleId: String, due: LocalDate) = java.util.UUID.nameUUIDFromBytes("pm-occurrence:$ruleId:$due".toByteArray()).toString()
+
+    private suspend fun markPaid(r: RecurringRuleDto, amount: BigDecimal, accountId: String, currency: String, categoryId: String?, name: String, paidOn: LocalDate) {
+        val due = billDue(r) ?: paidOn
+        ledger.addTransaction(LedgerRepository.NewTxn("expense", accountId, amount, currency, paidOn, categoryId, name,
+            source = "recurring", id = occurrenceId(r.id, due), recurringRuleId = r.id))
+        advance(r.id, due)
+    }
+
+    /**
+     * Moves a bill/subscription schedule past [paidDue] (next month for a monthly bill). Re-reads the
+     * schedule and retries if another device or the automatic run changed it in the meantime, so a
+     * paid bill always shows its next due date.
+     */
+    private suspend fun advance(ruleId: String, paidDue: LocalDate): LocalDate? {
+        repeat(3) {
+            val r = rule(ruleId) ?: return null
+            val cur = r.nextOccurrence?.let(LocalDate::parse)
+            val after = Recurrence.next(toRule(r), paidDue.plusDays(1))
+            if (cur != null && after != null && cur >= after) return cur      // already moved on
+            val ok = runCatching { remote.update("recurring_rules", r.id, r.version, row("next_occurrence" to after?.toString(), "last_generated" to paidDue.toString())) }.isSuccess
+            if (ok) return after
+        }
+        return null
+    }
+
+    /** Edits a bill and its schedule. A new due date or frequency restarts the schedule from that date. */
+    suspend fun updateBill(b: BillDto, name: String, type: String, amount: BigDecimal?, accountId: String?, categoryId: String?,
+                           frequency: String, nextDue: LocalDate, consumerRef: String?) {
+        remote.update("bills", b.id, b.version, row("name" to name, "bill_type" to type, "expected_amount" to amount, "account_id" to accountId,
+            "category_id" to categoryId, "consumer_ref" to consumerRef))
+        val r = rule(b.recurringRuleId) ?: return
+        val reschedule = r.frequency != frequency || billDue(r) != nextDue
+        var values = row("name" to name, "description" to name, "rule_type" to if (amount == null) "reminder" else "bill", "amount" to amount,
+            "account_id" to accountId, "category_id" to categoryId, "frequency" to frequency)
+        if (reschedule) values = JsonObject(values + row("start_date" to nextDue.toString(), "next_occurrence" to nextDue.toString()))
+        remote.update("recurring_rules", r.id, r.version, values)
+    }
+
+    /** Deletes a bill and its schedule. Expenses already recorded for it stay in your transactions. */
+    suspend fun deleteBill(b: BillDto) {
+        remote.softDelete("bills", b.id, b.version)
+        rule(b.recurringRuleId)?.let { runCatching { remote.softDelete("recurring_rules", it.id, it.version) } }
+    }
+
+    /** Deletes a subscription and its renewal schedule; past charges stay. */
+    suspend fun deleteSubscription(s: SubscriptionDto) {
+        remote.softDelete("subscriptions", s.id, s.version)
+        rule(s.recurringRuleId)?.let { runCatching { remote.softDelete("recurring_rules", it.id, it.version) } }
+    }
+
+    /** Edits a subscription's name and billing cycle (price changes go through [changePrice] so history is kept). */
+    suspend fun updateSubscription(s: SubscriptionDto, name: String, frequency: String, nextRenewal: LocalDate) {
+        if (name != s.name) remote.update("subscriptions", s.id, s.version, row("name" to name))
+        val r = rule(s.recurringRuleId) ?: return
+        val reschedule = r.frequency != frequency || billDue(r) != nextRenewal
+        var values = row("name" to name, "description" to name, "frequency" to frequency)
+        if (reschedule) values = JsonObject(values + row("start_date" to nextRenewal.toString(), "next_occurrence" to nextRenewal.toString()))
+        remote.update("recurring_rules", r.id, r.version, values)
+    }
+
+    /**
+     * Bills and subscriptions with a fixed amount and a "pay from" account are recorded as expenses on their due
+     * date automatically (catching up on any missed ones). Runs when the app opens and once a day in the background.
+     * Returns how many expenses were recorded.
+     */
+    suspend fun processDue(today: LocalDate = LocalDate.now()): Int {
+        val rules = rules().filter { it.status == "active" }.associateBy { it.id }
+        data class Item(val ruleId: String, val name: String, val amount: BigDecimal?, val currency: String, val accountId: String?, val categoryId: String?, val notBefore: LocalDate?)
+        val items = bills().filter { it.status == "active" }.map { Item(it.recurringRuleId, it.name, it.expectedAmount, it.currencyCode, it.accountId, it.categoryId, null) } +
+            subscriptions().filter { it.status == "active" || it.status == "trial" }.map { s ->
+                Item(s.recurringRuleId, s.name, s.amount, s.currencyCode, s.accountId, null, s.trialEndsOn?.let(LocalDate::parse))
+            }
+        var posted = 0
+        for (it in items) {
+            val r = rules[it.ruleId] ?: continue
+            val amount = it.amount ?: r.amount ?: continue
+            val account = it.accountId ?: r.accountId ?: continue
+            var due = billDue(r, today) ?: continue
+            var last: LocalDate? = null
+            var guard = 0
+            while (due <= today && guard++ < 24) {
+                if (it.notBefore == null || due >= it.notBefore) {
+                    val ok = runCatching {
+                        ledger.addTransaction(LedgerRepository.NewTxn("expense", account, amount, it.currency, due, it.categoryId ?: r.categoryId, it.name,
+                            source = "recurring", id = occurrenceId(r.id, due), recurringRuleId = r.id))
+                    }.isSuccess
+                    if (!ok) break
+                    posted++
+                }
+                last = due
+                due = Recurrence.next(toRule(r), due.plusDays(1)) ?: break
+            }
+            if (last != null) advance(r.id, last)
+        }
+        return posted
+    }
+
+    suspend fun setBillStatus(b: BillDto, status: String) {
+        remote.update("bills", b.id, b.version, row("status" to status))
+        // Back to active: start from the next due date, so the paused months are not recorded as expenses.
+        if (status == "active") rule(b.recurringRuleId)?.let { restartFromToday(it) }
+    }
+
+    private suspend fun restartFromToday(r: RecurringRuleDto) {
+        val next = Recurrence.next(toRule(r), LocalDate.now()) ?: return
+        val cur = r.nextOccurrence?.let(LocalDate::parse)
+        if (cur == null || cur < LocalDate.now()) runCatching { remote.update("recurring_rules", r.id, r.version, row("next_occurrence" to next.toString())) }
+    }
+
+    suspend fun setBillAccount(b: BillDto, r: RecurringRuleDto?, accountId: String?) {
+        remote.update("bills", b.id, b.version, row("account_id" to accountId))
+        r?.let { remote.update("recurring_rules", it.id, it.version, row("account_id" to accountId)) }
+    }
+
+    suspend fun setSubscriptionAccount(s: SubscriptionDto, r: RecurringRuleDto?, accountId: String?) {
+        remote.update("subscriptions", s.id, s.version, row("account_id" to accountId))
+        r?.let { remote.update("recurring_rules", it.id, it.version, row("account_id" to accountId)) }
+    }
 
     // ------------------------------------------------------------------ subscriptions
     suspend fun subscriptions() = remote.list<SubscriptionDto>("subscriptions", orderBy = "name")
@@ -107,11 +240,14 @@ class AutomationRepository @Inject constructor(private val remote: Remote, priva
     }
 
     /** A price change is recorded automatically in subscription_price_history by a database trigger. */
-    suspend fun changePrice(s: SubscriptionDto, newAmount: BigDecimal) = remote.update("subscriptions", s.id, s.version, row("amount" to newAmount))
+    suspend fun changePrice(s: SubscriptionDto, newAmount: BigDecimal) {
+        remote.update("subscriptions", s.id, s.version, row("amount" to newAmount))
+        rule(s.recurringRuleId)?.let { runCatching { remote.update("recurring_rules", it.id, it.version, row("amount" to newAmount)) } }   // calendar and reminders show the new price
+    }
     /** Undo a cancellation: the subscription and its renewal schedule become active again. */
     suspend fun reactivateSubscription(s: SubscriptionDto, rule: RecurringRuleDto?) {
         remote.update("subscriptions", s.id, s.version, row("status" to "active", "cancelled_at" to null))
-        rule?.let { resume(it) }
+        rule?.let { resume(it); this.rule(it.id)?.let { fresh -> restartFromToday(fresh) } }
     }
     suspend fun cancelSubscription(s: SubscriptionDto) = remote.update("subscriptions", s.id, s.version, row("status" to "cancelled", "cancelled_at" to java.time.Instant.now().toString()))
 
@@ -126,20 +262,36 @@ class AutomationRepository @Inject constructor(private val remote: Remote, priva
     }
 
     // ------------------------------------------------------------------ calendar
-    enum class EventKind { BILL, SUBSCRIPTION, SALARY, RECURRING, CARD_STATEMENT, CARD_DUE, LOAN, EMI, SAVINGS }
-    data class CalendarEvent(val date: LocalDate, val kind: EventKind, val title: String, val amount: BigDecimal?, val currency: String?, val deepLink: String)
+    enum class EventKind { BILL, SUBSCRIPTION, SALARY, RECURRING, CARD_STATEMENT, CARD_DUE, LOAN, EMI, SAVINGS, COMMITTEE }
+    data class CalendarEvent(val date: LocalDate, val kind: EventKind, val title: String, val amount: BigDecimal?, val currency: String?, val deepLink: String,
+                             val inflow: Boolean = false, val billId: String? = null, val subscriptionId: String? = null)
 
-    /** Every dated financial event in [from, to]: bills, renewals, salary, card statement/due dates, loan installments, EMIs. */
-    suspend fun calendar(from: LocalDate, to: LocalDate): List<CalendarEvent> {
+    /** Every dated financial event in [from, to]: bills, renewals, salary, card statement/due dates, loan installments, EMIs, committee rounds. */
+    suspend fun calendar(from: LocalDate, to: LocalDate): List<CalendarEvent> = kotlinx.coroutines.coroutineScope {
+        // Independent reads run together; schedules per debt / plan are fetched in parallel too.
+        val rulesA = async { rules().filter { it.status == "active" } }
+        val billsA = async { bills() }
+        val subsA = async { subscriptions() }
+        val cardsA = async { runCatching { planning.cards() }.getOrDefault(emptyList()) }
+        val debtsA = async {
+            runCatching { planning.debts() }.getOrDefault(emptyList()).filter { it.status == "active" }
+                .map { d -> async { d to runCatching { planning.debtSchedule(d.id) }.getOrDefault(emptyList()) } }.awaitAll()
+        }
+        val plansA = async {
+            runCatching { planning.plans() }.getOrDefault(emptyList()).filter { it.status == "active" }
+                .map { p -> async { p to runCatching { planning.installments(p.id) }.getOrDefault(emptyList()) } }.awaitAll()
+        }
+        val committeesA = async { runCatching { planning.committeeViews() }.getOrDefault(emptyList()).filter { it.committee.status == "active" } }
         val out = mutableListOf<CalendarEvent>()
-        val rules = rules().filter { it.status == "active" }
-        val bills = bills().associateBy { it.recurringRuleId }
-        val subs = subscriptions().associateBy { it.recurringRuleId }
+        val bills = billsA.await().associateBy { it.recurringRuleId }
+        val subs = subsA.await().associateBy { it.recurringRuleId }
         // A paused/archived bill or a paused/cancelled subscription keeps its rule row, so skip it here:
         // otherwise it would still show in the calendar and trigger due reminders.
         val silenced = bills.values.filter { it.status != "active" }.map { it.recurringRuleId } +
             subs.values.filter { it.status != "active" && it.status != "trial" }.map { it.recurringRuleId }
-        for (r in rules) if (r.id !in silenced) for (d in Recurrence.between(toRule(r), from, to)) {
+        for (r in rulesA.await()) if (r.id !in silenced) for (d in Recurrence.between(toRule(r), from, to)) {
+            // Bills and subscriptions: dates before the next unpaid one are already paid, so they are not shown or reminded.
+            if ((bills.containsKey(r.id) || subs.containsKey(r.id)) && r.nextOccurrence != null && d < LocalDate.parse(r.nextOccurrence)) continue
             val kind = when {
                 bills.containsKey(r.id) -> EventKind.BILL
                 subs.containsKey(r.id) -> EventKind.SUBSCRIPTION
@@ -148,9 +300,10 @@ class AutomationRepository @Inject constructor(private val remote: Remote, priva
                 else -> EventKind.RECURRING
             }
             val link = bills[r.id]?.let { "promoney://bills/${it.id}" } ?: subs[r.id]?.let { "promoney://subscriptions/${it.id}" } ?: "promoney://recurring"
-            out += CalendarEvent(d, kind, r.name, r.amount, r.currencyCode, link)
+            out += CalendarEvent(d, kind, r.name, r.amount, r.currencyCode, link, inflow = r.kind == "income",
+                billId = bills[r.id]?.id, subscriptionId = subs[r.id]?.id)
         }
-        runCatching { planning.cards() }.getOrDefault(emptyList()).forEach { c ->
+        cardsA.await().forEach { c ->
             var m = from.withDayOfMonth(1)
             while (m <= to) {
                 val stmt = m.withDayOfMonth(minOf(c.statementDay, m.lengthOfMonth()))
@@ -160,20 +313,31 @@ class AutomationRepository @Inject constructor(private val remote: Remote, priva
                 m = m.plusMonths(1)
             }
         }
-        runCatching { planning.debts() }.getOrDefault(emptyList()).filter { it.status == "active" }.forEach { d ->
-            runCatching { planning.debtSchedule(d.id) }.getOrDefault(emptyList()).filter { it.status != "paid" }.forEach { s ->
+        debtsA.await().forEach { (d, schedule) ->
+            schedule.filter { it.status != "paid" }.forEach { s ->
                 val date = LocalDate.parse(s.dueDate)
                 if (date in from..to) out += CalendarEvent(date, EventKind.LOAN, "${d.counterpartyName} installment ${s.seqNo}",
                     s.totalDue ?: (s.principalDue + s.interestDue), d.currencyCode, "promoney://debts/${d.id}")
             }
         }
-        runCatching { planning.plans() }.getOrDefault(emptyList()).filter { it.status == "active" }.forEach { p ->
-            runCatching { planning.installments(p.id) }.getOrDefault(emptyList()).filter { it.status == "scheduled" || it.status == "billed" }.forEach { i ->
+        plansA.await().forEach { (p, installments) ->
+            installments.filter { it.status == "scheduled" || it.status == "billed" }.forEach { i ->
                 val date = LocalDate.parse(i.dueDate)
                 if (date in from..to) out += CalendarEvent(date, EventKind.EMI, "EMI ${i.seqNo}/${p.tenureMonths}",
                     i.amount ?: (i.principalComponent + i.markupComponent), null, "promoney://emi/${p.id}")
             }
         }
-        return out.sortedBy { it.date }
+        committeesA.await().forEach { v ->
+            val c = v.committee
+            // Unpaid installments (overdue ones stay visible until paid) and the pot on the user's turn.
+            v.summary.rounds.filter { it.state != com.promoney.core.finance.Committees.RoundState.PAID && it.date in from..to }.forEach { rd ->
+                out += CalendarEvent(rd.date, EventKind.COMMITTEE, "${c.name} round ${rd.no}/${c.membersCount}", c.installmentAmount, c.currencyCode,
+                    "promoney://committees/${c.id}")
+            }
+            if (!v.summary.payoutReceived && v.summary.myTurnDate in from..to)
+                out += CalendarEvent(v.summary.myTurnDate, EventKind.COMMITTEE, "${c.name} pot (your turn)", v.summary.pot, c.currencyCode,
+                    "promoney://committees/${c.id}", inflow = true)
+        }
+        out.sortedBy { it.date }
     }
 }

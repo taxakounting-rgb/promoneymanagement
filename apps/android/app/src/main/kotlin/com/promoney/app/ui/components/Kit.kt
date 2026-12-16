@@ -41,7 +41,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -79,7 +78,15 @@ val LocalToaster = compositionLocalOf<(String) -> Unit> { {} }
 @Composable
 fun rememberToaster(host: SnackbarHostState): (String) -> Unit {
     val scope = rememberCoroutineScope()
-    return remember(host) { { msg: String -> scope.launch { host.showSnackbar(msg) } } }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    return remember(host) {
+        { msg: String ->
+            // "Failed: some_code" from a screen becomes the readable sentence for that code.
+            val code = msg.removePrefix("Failed: ")
+            val text = if (code != msg && code.matches(Regex("[a-z_0-9]+"))) context.getString(errorText(code)) else msg
+            scope.launch { host.showSnackbar(text) }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -265,6 +272,3 @@ fun ListBody(spacing: androidx.compose.ui.unit.Dp = 12.dp, content: LazyListScop
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(spacing), content = content)
 }
-
-@Composable
-fun SnackHost(host: SnackbarHostState) = SnackbarHost(host)

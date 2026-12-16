@@ -54,7 +54,7 @@ fun EnterAnimated(content: @Composable () -> Unit) {
     val animate = remember(owner) { ScreenClock.shouldAnimate(owner) }
     if (!animate) { content(); return }
     val state = remember { MutableTransitionState(false).apply { targetState = true } }
-    AnimatedVisibility(state, enter = fadeIn(tween(280)) + slideInVertically(tween(280, easing = FastOutSlowInEasing)) { it / 10 }) { content() }
+    AnimatedVisibility(state, enter = fadeIn(tween(180)) + slideInVertically(tween(180, easing = FastOutSlowInEasing)) { it / 10 }) { content() }
 }
 
 /**

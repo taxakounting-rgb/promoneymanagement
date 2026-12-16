@@ -14,7 +14,7 @@
 
 ## 2. Information architecture
 Bottom bar: **Home · Transactions · (+) · Plan · More**
-* **Plan** = Budgets, Savings, Emergency fund, Debts, Bills & subscriptions, Recurring, Calendar (tabs/chips at top).
+* **Plan** = Budgets, Savings, Emergency fund, Debts, Committees, Bills & subscriptions, Recurring, Calendar (tabs/chips at top).
 * **More** = Accounts, Credit cards, Reports, Household, Insights, Documents, Notifications, Settings, Security, Profile, Help, About.
 * The centre **(+)** opens a modal bottom sheet: Expense · Income · Transfer · Scan receipt · From template.
 
@@ -30,7 +30,8 @@ Bottom bar: **Home · Transactions · (+) · Plan · More**
 | Debts | Debts (I owe / Owed to me) · Debt detail · Debt schedule · Record payment · Payoff planner |
 | Savings | Savings goals · Savings detail · Emergency fund |
 | Bills | Bills · Bill detail · Subscriptions (price history) · Recurring transactions |
-| Calendar | Financial calendar (month grid + agenda) |
+| Committees | Committees (BC / ROSCA) list with this month's installments and overdue count · New committee (installment, members, frequency, first round, my turn, rounds already paid, pot already received) · Committee detail (pot, progress, my turn, rounds Paid / Overdue / Due next / Upcoming, Pay round, Received pot, undo, mark completed, delete) |
+| Calendar | Financial calendar: month summary (out, in, overdue, next), filters by type (incl. Committees), Month / Week / List views, swipe between months, Today, "Paid" on bills and subscriptions |
 | Reports | Reports (income/expense/net worth/cash flow charts) · Export report (PDF/XLSX/CSV → share sheet / Downloads via SAF) |
 | Household | Family sharing · Household settings (members, roles, invites) |
 | Insights | Smart insights (disclaimer, opt-in) |
@@ -49,7 +50,7 @@ CameraX preview with an edge-detection overlay, plus an option to pick from the 
 
 ### 4.4 Security
 * App lock on cold start and after the background timeout: BiometricPrompt (`BIOMETRIC_STRONG`), with the PIN as fallback.
-* PIN pad: 4–6 digits, shuffled-layout option, haptic feedback. 5 failures → 30 s countdown, then doubling. 10 failures → wipe dialog ("For your security, data on this device has been removed. Sign in again."). `FLAG_SECURE` on all financial screens (no screenshots, hidden in Recents) — configurable for accessibility tools.
+* PIN pad: 4–6 digits, shuffled-layout option, haptic feedback. 5 failures → 30 s countdown, then doubling. 10 failures → wipe dialog ("For your security, data on this device has been removed. Sign in again."). Screenshots are allowed (owner decision in 0.7.0); the app lock still protects the app when it is reopened.
 
 ### 4.5 Notifications
 Channels: Bills & payments · Budgets · Cards & loans · Savings · Insights · Security · Sync (each user-controllable in system settings, mirrored in app settings). The POST_NOTIFICATIONS permission is requested in context (when the first reminder is enabled). FCM data messages carry a `deep_link` (`promoney://cards/{id}`) handled by Navigation Compose `navDeepLink`.

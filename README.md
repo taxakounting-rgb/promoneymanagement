@@ -2,12 +2,13 @@
 
 Personal finance platform: **Android (Kotlin + Jetpack Compose)** and **Web (Next.js PWA)** on one **Supabase** backend (iOS paused — Android first), built entirely on **free-tier services**. English only. Default currency PKR; every ISO 4217 currency is supported.
 
-> **Status:** the Android app covers every module of the brief (offline-first, exact money). It builds, lints, and passes its unit tests; it has not yet been run against a live Supabase project. Web v0.1 covers signup/onboarding/dashboard/accounts/transactions. Backend: 18 migrations, 173 pgTAP assertions.
+> **Status:** the Android app covers every module of the brief (offline-first, exact money). It builds, lints, and passes its unit tests; it has not yet been run against a live Supabase project. Web v0.1 covers signup/onboarding/dashboard/accounts/transactions. Admin panel (`apps/admin`) controls users, plans, features, payments and announcements. Backend: 24 migrations, 329 pgTAP assertions.
 
 ## Start here
 | I want to… | Go to |
 |---|---|
 | Set up Supabase, Vercel, Resend, Cloudinary, Groq, push, CI (all free) | [docs/setup.md](docs/setup.md) |
+| Run the admin panel (users, plans, features, payments, announcements) | [apps/admin/README.md](apps/admin/README.md) |
 | Understand the system | [docs/architecture.md](docs/architecture.md) |
 | See the database | [docs/database.md](docs/database.md) · [ERD](docs/database/erd.md) |
 | Review security | [docs/security.md](docs/security.md) |
@@ -22,13 +23,14 @@ Personal finance platform: **Android (Kotlin + Jetpack Compose)** and **Web (Nex
 | 2 | System architecture + component diagram | [docs/architecture.md](docs/architecture.md), [detail](docs/architecture/system-architecture.md) | review |
 | 3 | Repository structure | [docs/architecture/repository-structure.md](docs/architecture/repository-structure.md) | — |
 | 4 | ERD (all tables) | [docs/database/erd.md](docs/database/erd.md), generated from the migrated DB | generated |
-| 5 | PostgreSQL migrations with RLS | [backend/supabase/migrations](backend/supabase/migrations): 18 migrations, 54 tables + 1 view | ✅ 173/173 pgTAP assertions |
+| 5 | PostgreSQL migrations with RLS | [backend/supabase/migrations](backend/supabase/migrations): 24 migrations, 58 tables + 1 view (+ 12 admin tables in the private schema) | ✅ 329/329 pgTAP assertions |
 | 6 | OpenAPI spec (RPCs + all `/v1` Edge Functions) | [shared/api-contracts/openapi.yaml](shared/api-contracts/openapi.yaml) | ✅ Redocly lint valid |
 | 7 | Financial calculation spec | [shared/financial-specs](shared/financial-specs) (+ vectors + TS reference) | ✅ SQL ⇄ TS identical on 723 rows |
 | 8 | Design tokens (indigo-violet-cyan) | [shared/design-tokens](shared/design-tokens) → CSS / Kotlin / Swift | ✅ 111/111 WCAG AA pairs |
 | 9 | Free-service setup guide | [docs/setup.md](docs/setup.md), [docs/scaling.md](docs/scaling.md) | review |
 | 10 | Web signup → onboarding → dashboard | [apps/web](apps/web) | ✅ typecheck, tests, build; browser E2E vs stubbed API |
-| 11 | Android app (all modules) | [apps/android](apps/android) | ✅ builds (debug + minified release), lint clean, `core` 45/45, row-contract 4/4, sync-engine 5/5 (v0.6.1) |
+| 10b | Admin panel | [apps/admin](apps/admin) | ✅ typecheck, tests, build; browser E2E (46 checks) against a local database |
+| 11 | Android app (all modules) | [apps/android](apps/android) | ✅ builds (debug + minified release), lint 0 errors, `core` 49/49, app unit tests 33/33 (row-contract, sync-engine, family settle-up, debt schedule status, signup errors, entitlements) (v0.9.0) |
 | 12 | iOS signup + onboarding wizard | [apps/ios](apps/ios) | ⏸ paused (Android first); never compiled |
 | 13 | Offline sync state machine | [docs/architecture/sync-state-machine.md](docs/architecture/sync-state-machine.md) | server side ✅ tested |
 | 14 | Testing strategy + critical cases | [docs/testing/testing-strategy.md](docs/testing/testing-strategy.md) | — |
@@ -43,7 +45,7 @@ Requirements: Node 22+, PostgreSQL 15+ with pgTAP, JDK 17+.
 export PGHOST=localhost PGPORT=5432 PGUSER=postgres   # superuser connection
 ```
 ```bash
-backend/supabase/scripts/test-local.sh                 # fresh DB → shim → 18 migrations → pgTAP
+backend/supabase/scripts/test-local.sh                 # fresh DB → shim → 23 migrations → pgTAP
 ```
 ```bash
 backend/supabase/scripts/sync-commit-order-check.sh    # sync guarantee with two concurrent sessions

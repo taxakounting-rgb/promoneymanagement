@@ -13,7 +13,7 @@ select tables_are('public', array[
   'debts','debt_payments','debt_schedule','debt_charges',
   'savings_goals','savings_contributions','emergency_funds',
   'bills','subscriptions','subscription_price_history','reminders','notification_log',
-  'households','household_members','household_invitations','shared_expenses','shared_expense_splits','shared_budgets',
+  'households','household_members','household_invitations','household_join_codes','committees','committee_payments','shared_expenses','shared_expense_splits','shared_budgets',
   'currencies','exchange_rates','app_config',
   'audit_logs','sync_queue','sync_metadata','sync_changes','sync_conflicts',
   'user_data_exports','documents','webhooks','webhook_deliveries','ai_insights'
@@ -47,7 +47,7 @@ $$, 'monetary columns are NUMERIC(19,4)');
 select is_empty($$
   select t.table_name from information_schema.tables t
    where t.table_schema = 'public' and t.table_type = 'BASE TABLE'
-     and t.table_name not in ('currencies','exchange_rates','app_config','audit_logs','sync_changes','sync_queue','webhook_deliveries')
+     and t.table_name not in ('currencies','exchange_rates','app_config','audit_logs','sync_changes','sync_queue','webhook_deliveries','household_join_codes')
      and (select count(*) from information_schema.columns c
            where c.table_schema = 'public' and c.table_name = t.table_name
              and c.column_name in ('id','created_at','updated_at','deleted_at','version')) <> 5

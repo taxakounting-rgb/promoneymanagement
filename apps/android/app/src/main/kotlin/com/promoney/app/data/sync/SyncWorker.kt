@@ -36,11 +36,12 @@ class SyncWorker @AssistedInject constructor(
         }
 
         /** Kicks a sync as soon as the device is online (queued while offline). */
-        fun requestNow(c: Context) {
+        fun requestNow(c: Context, delaySeconds: Long = 0) {
             WorkManager.getInstance(c).enqueueUniqueWork(
                 "promoney-sync-now", ExistingWorkPolicy.REPLACE,
                 OneTimeWorkRequestBuilder<SyncWorker>()
                     .setConstraints(online)
+                    .setInitialDelay(delaySeconds, TimeUnit.SECONDS)
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)
                     .build(),
             )

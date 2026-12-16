@@ -286,7 +286,16 @@ import kotlinx.serialization.Serializable
     @SerialName("interest_portion") val interestPortion: Dec? = null,
     @SerialName("charges_portion") val chargesPortion: Dec? = null,
     @SerialName("is_early_settlement") val isEarlySettlement: Boolean = false,
+    @SerialName("account_id") val accountId: String? = null,
     val notes: String? = null,
+)
+
+@Serializable data class DebtChargeDto(
+    val id: String,
+    @SerialName("debt_id") val debtId: String,
+    @SerialName("charge_date") val chargeDate: String,
+    val amount: Dec,
+    val description: String? = null,
 )
 
 @Serializable data class SavingsGoalDto(
@@ -401,6 +410,20 @@ import kotlinx.serialization.Serializable
     val role: String,
     val status: String = "active",
     @SerialName("display_name") val displayName: String? = null,
+    val version: Int = 1,
+)
+
+@Serializable data class JoinCodeDto(
+    val code: String,
+    val role: String = "member",
+    @SerialName("expires_at") val expiresAt: String,
+)
+
+@Serializable data class HouseholdBalanceDto(
+    @SerialName("user_id") val userId: String,
+    @SerialName("display_name") val displayName: String? = null,
+    @SerialName("currency_code") val currencyCode: String,
+    val paid: Dec, val share: Dec, val net: Dec,
 )
 
 @Serializable data class InvitationDto(
@@ -420,7 +443,9 @@ import kotlinx.serialization.Serializable
     @SerialName("currency_code") val currencyCode: String,
     @SerialName("expense_date") val expenseDate: String,
     @SerialName("split_method") val splitMethod: String = "equal",
+    @SerialName("created_by") val createdBy: String? = null,
     @SerialName("deleted_at") val deletedAt: String? = null,
+    val version: Int = 1,
 )
 
 @Serializable data class DocumentDto(
@@ -509,4 +534,33 @@ import kotlinx.serialization.Serializable
     @SerialName("latest_version") val latestVersion: String,
     @SerialName("update_message") val updateMessage: String? = null,
     @SerialName("store_url") val storeUrl: String? = null,
+)
+
+@Serializable data class CommitteeDto(
+    val id: String,
+    val name: String,
+    @SerialName("organizer_name") val organizerName: String? = null,
+    @SerialName("i_am_organizer") val iAmOrganizer: Boolean = false,
+    @SerialName("currency_code") val currencyCode: String,
+    @SerialName("installment_amount") val installmentAmount: Dec,
+    @SerialName("members_count") val membersCount: Int,
+    val frequency: String = "monthly",
+    @SerialName("start_date") val startDate: String,
+    @SerialName("my_payout_round") val myPayoutRound: Int,
+    @SerialName("account_id") val accountId: String,
+    val status: String = "active",
+    val notes: String? = null,
+    val version: Int = 1,
+)
+
+@Serializable data class CommitteePaymentDto(
+    val id: String,
+    @SerialName("committee_id") val committeeId: String,
+    @SerialName("round_no") val roundNo: Int,
+    val kind: String,
+    val amount: Dec,
+    @SerialName("paid_on") val paidOn: String,
+    @SerialName("transfer_id") val transferId: String? = null,
+    val notes: String? = null,
+    val version: Int = 1,
 )

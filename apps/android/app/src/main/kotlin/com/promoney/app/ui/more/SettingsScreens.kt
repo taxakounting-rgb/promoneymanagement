@@ -147,20 +147,27 @@ fun SecurityScreen(back: () -> Unit, signedOut: () -> Unit) {
     val toast = LocalToaster.current
     val lock by r.prefs.appLockEnabled.collectAsState(initial = false)
     val bio by r.prefs.biometricEnabled.collectAsState(initial = false)
-    val data = rememberLoad { runCatching { r.account.devices() }.getOrDefault(emptyList()) to runCatching { r.account.sessions() }.getOrDefault(emptyList()) }
+    val data = rememberLoad { com.promoney.app.data.both({ runCatching { r.account.devices() }.getOrDefault(emptyList()) }, { runCatching { r.account.sessions() }.getOrDefault(emptyList()) }) }
     var setPin by remember { mutableStateOf(false) }
+    val ent by r.entitlements.state.collectAsState()
     var confirmSignOut by remember { mutableStateOf(false) }
-    val pending by r.sync.lastSyncedAt.collectAsState(initial = null)
+    var gone by remember { mutableStateOf(setOf<String>()) }   // revoked here: off the list at once, before the reload
     ScreenScaffold("Security", onBack = back) { pad ->
-        LoadContent(data.state, data.refresh, pad, data.refreshing) { (devices, sessions) ->
+        LoadContent(data.state, data.refresh, pad, data.refreshing) { (allDevices, allSessions) ->
+            val devices = allDevices.filter { it.revokedAt == null && it.id !in gone }
+            val sessions = allSessions.filter { it.revokedAt == null }
             ListBody {
                 item {
                     SectionCard("App lock") {
+                        // A lock that is already on keeps working; only turning it on needs the plan to include it.
+                        val lockAllowed = ent.enabled("app_lock") || (lock && r.pins.hasPin)
+                        if (!lockAllowed) Text(com.promoney.app.data.FeatureGate.lockedMessage("app_lock"), style = MaterialTheme.typography.bodySmall)
                         SwitchRow("Require PIN to open ProMoney", lock && r.pins.hasPin) { on ->
-                            if (on && !r.pins.hasPin) setPin = true else r.write { r.prefs.setAppLock(on) }
+                            if (on && !lockAllowed) toast(com.promoney.app.data.FeatureGate.lockedMessage("app_lock"))
+                            else if (on && !r.pins.hasPin) setPin = true else r.write { r.prefs.setAppLock(on) }
                         }
                         SwitchRow("Unlock with fingerprint / face", bio, "Uses your phone's biometrics; the PIN is the fallback") { on -> r.write { r.prefs.setBiometric(on) } }
-                        TextButton(onClick = { setPin = true }) { Text(if (r.pins.hasPin) "Change PIN" else "Set PIN") }
+                        TextButton(onClick = { setPin = true }) { Text(if (r.pins.hasPin) "Change PIN" + (r.pins.pinLength?.let { " ($it digits)" } ?: "") else "Set PIN") }
                         if (r.pins.hasPin) TextButton(onClick = { r.pins.clearPin(); r.write { r.prefs.setAppLock(false) }; toast("PIN removed") }) { Text("Remove PIN") }
                         Text("After 5 wrong PINs the app waits 30 seconds (longer each time). After 10, this device is signed out and its data removed; sign in with your password.", style = MaterialTheme.typography.bodySmall)
                     }
@@ -168,17 +175,21 @@ fun SecurityScreen(back: () -> Unit, signedOut: () -> Unit) {
                 item { Text("Devices", style = MaterialTheme.typography.titleMedium) }
                 if (devices.isEmpty()) item { Text("This device registers on first sync.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 items(devices, key = { it.id }) { d ->
-                    ListRow(d.deviceName ?: pretty(d.platform), listOfNotNull(d.model, d.appVersion?.let { "v$it" }, d.lastSeenAt?.take(10)?.let { "seen $it" }, "revoked".takeIf { d.revokedAt != null }).joinToString(" · "),
-                        trailing = { if (d.revokedAt == null) TextButton(onClick = { r.write({ toast("Device revoked"); data.refresh() }) { r.account.revokeDevice(d) } }) { Text("Revoke") } })
+                    ListRow(d.deviceName ?: pretty(d.platform), listOfNotNull(d.model, d.appVersion?.let { "v$it" }, d.lastSeenAt?.take(10)?.let { "seen $it" }).joinToString(" · "),
+                        trailing = { TextButton(onClick = {
+                            gone = gone + d.id
+                            r.write({ err -> if (err == null) toast("Device removed") else { gone = gone - d.id; toast("Failed: $err") }; data.refresh() }) { r.account.revokeDevice(d) }
+                        }) { Text("Revoke") } })
                 }
                 item { Text("Sessions", style = MaterialTheme.typography.titleMedium) }
-                items(sessions, key = { it.id }) { s -> ListRow(s.userAgent ?: "Session", listOfNotNull(s.lastActiveAt?.take(16)?.replace('T', ' '), "revoked".takeIf { s.revokedAt != null }).joinToString(" · ")) }
+                items(sessions, key = { it.id }) { s -> ListRow(s.userAgent ?: "Session", s.lastActiveAt?.take(16)?.replace('T', ' ')) }
                 item { OutlinedButton(onClick = { confirmSignOut = true }) { Text("Sign out", color = MaterialTheme.colorScheme.error) } }
-                item { Text("Last synced: ${pending ?: "never"}", style = MaterialTheme.typography.bodySmall) }
             }
         }
     }
-    if (setPin) PinSetupDialog({ setPin = false }) { pin -> setPin = false; r.pins.setPin(pin); r.write { r.prefs.setAppLock(true) }; toast("PIN set — app lock on") }
+    if (setPin) com.promoney.app.ui.lock.PinSetupScreen(changing = r.pins.hasPin, dismiss = { setPin = false }) { pin ->
+        setPin = false; r.pins.setPin(pin); r.write { r.prefs.setAppLock(true) }; toast("${pin.length}-digit PIN set. App lock is on")
+    }
     if (confirmSignOut) AlertDialog(onDismissRequest = { confirmSignOut = false }, title = { Text("Sign out?") },
         text = { Text("Changes not yet synced on this device will be lost.") },
         confirmButton = { TextButton(onClick = { confirmSignOut = false; r.write({ signedOut() }) { r.auth.signOut(); r.prefs.clear() } }) { Text("Sign out") } },
@@ -186,30 +197,16 @@ fun SecurityScreen(back: () -> Unit, signedOut: () -> Unit) {
 }
 
 @Composable
-fun PinSetupDialog(dismiss: () -> Unit, save: (String) -> Unit) {
-    var a by remember { mutableStateOf("") }
-    var b by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
-    AlertDialog(onDismissRequest = dismiss, title = { Text("Set app PIN") }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextInput(a, { a = it.filter(Char::isDigit).take(6) }, "New PIN (4–6 digits)", keyboard = KeyboardType.NumberPassword)
-            TextInput(b, { b = it.filter(Char::isDigit).take(6) }, "Repeat PIN", keyboard = KeyboardType.NumberPassword)
-            ErrorMessage(error)
-        }
-    }, confirmButton = { TextButton(onClick = {
-        when { a.length !in 4..6 -> error = "invalid_pin"; a != b -> error = "wrong_pin"; else -> save(a) }
-    }) { Text("Save") } }, dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
-}
-
-@Composable
-fun PrivacyScreen(back: () -> Unit, signedOut: () -> Unit = {}) {
+fun PrivacyScreen(back: () -> Unit, signedOut: () -> Unit = {}, cleared: () -> Unit = {}) {
     val r = repos()
     val toast = LocalToaster.current
-    val data = rememberLoad { r.account.profile() to runCatching { r.account.exports() }.getOrDefault(emptyList()) }
+    val data = rememberLoad { com.promoney.app.data.both({ r.account.profile() }, { runCatching { r.account.exports() }.getOrDefault(emptyList()) }) }
     var confirm by remember { mutableStateOf(false) }
     var confirmNow by remember { mutableStateOf(false) }
     var typed by remember { mutableStateOf("") }
     var deleting by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
+    var clearing by remember { mutableStateOf(false) }
     ScreenScaffold("Data & privacy", onBack = back) { pad ->
         LoadContent(data.state, data.refresh, pad, data.refreshing) { (p, exports) ->
             ListBody {
@@ -220,6 +217,14 @@ fun PrivacyScreen(back: () -> Unit, signedOut: () -> Unit = {}) {
                             OutlinedButton(onClick = { r.write({ toast(if (it == null) "Export requested" else "Failed: $it"); data.refresh() }) { r.account.requestExport("zip") } }) { Text("Request ZIP export") }
                         }
                         exports.forEach { e -> KeyValue("${e.createdAt?.take(10) ?: ""} · ${e.format.uppercase()}", pretty(e.status)) }
+                    }
+                }
+                item {
+                    SectionCard("Clear all data") {
+                        Text("Start fresh with the same account. Your accounts, transactions, budgets, cards, debts, goals, bills, subscriptions, committees and receipt photos are erased on every phone. Your sign-in, profile, settings and family groups stay.")
+                        OutlinedButton(onClick = { typed = ""; confirmClear = true }, enabled = !clearing) {
+                            Text(if (clearing) "Clearing..." else "Clear all data", color = MaterialTheme.colorScheme.error)
+                        }
                     }
                 }
                 item {
@@ -242,9 +247,30 @@ fun PrivacyScreen(back: () -> Unit, signedOut: () -> Unit = {}) {
         }
     }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("Delete your account?") },
-        text = { Text("Everything is permanently erased after 30 days. Until then you can sign in and cancel.") },
-        confirmButton = { TextButton(onClick = { confirm = false; r.write({ toast(if (it == null) "Deletion scheduled" else "Failed: $it"); data.refresh() }) { r.account.requestDeletion() } }) { Text("Delete") } },
+        text = { Text("You are signed out now and everything is permanently erased after 30 days. Until then you can sign in and cancel.") },
+        confirmButton = { TextButton(onClick = {
+            confirm = false
+            r.write({ err -> if (err == null) { toast("Account will be deleted in 30 days. You are signed out; sign in before then to cancel."); signedOut() } else toast("Failed: $err") }) {
+                r.account.requestDeletion()
+                runCatching { r.auth.signOut() }; runCatching { r.prefs.clear() }; runCatching { r.pins.clearPin() }
+            }
+        }) { Text("Delete") } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Keep account") } })
+    if (confirmClear) AlertDialog(onDismissRequest = { confirmClear = false }, title = { Text("Clear all your data?") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Every account, transaction, budget, card, debt, goal, bill, subscription and committee is erased, with receipt photos and exports. Categories go back to the defaults. This cannot be undone. Export your data first if you may need it.")
+            Text("Afterwards you set up your first account again.", style = MaterialTheme.typography.bodySmall)
+            TextInput(typed, { typed = it }, "Type CLEAR to confirm")
+        } },
+        confirmButton = { TextButton(enabled = typed.trim() == "CLEAR", onClick = {
+            confirmClear = false; clearing = true
+            r.write({ err -> clearing = false; if (err == null) { toast("All data cleared. Set up your first account."); cleared() } else toast("Failed: $err") }) {
+                val (uid, at) = r.account.clearMyData()
+                r.sync.afterClear(uid, at)
+                runCatching { r.sync.syncOnce() }
+            }
+        }) { Text("Clear data", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } })
     if (confirmNow) AlertDialog(onDismissRequest = { confirmNow = false }, title = { Text("Delete everything now?") },
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Your account, accounts, transactions, budgets and all other data are erased immediately. There is no recovery window.")
@@ -253,7 +279,9 @@ fun PrivacyScreen(back: () -> Unit, signedOut: () -> Unit = {}) {
         confirmButton = { TextButton(enabled = typed.trim() == "DELETE", onClick = {
             confirmNow = false; deleting = true
             r.write({ err -> deleting = false; if (err == null) { toast("Account deleted"); signedOut() } else toast("Failed: $err") }) {
-                r.account.deleteAccountNow(); r.auth.signOut(); r.prefs.clear()
+                r.account.deleteAccountNow()
+                // The account is gone on the server: clearing this phone must not turn that into an error.
+                runCatching { r.auth.signOut() }; runCatching { r.prefs.clear() }; runCatching { r.pins.clearPin() }
             }
         }) { Text("Delete now", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = { confirmNow = false }) { Text("Cancel") } })
@@ -273,9 +301,6 @@ fun AboutScreen(back: () -> Unit, go: (String) -> Unit = {}) {
             SectionCard("Legal") {
                 ListRow("Privacy Policy", "What we collect and how it is used", { go(com.promoney.app.ui.shell.R.PRIVACY_POLICY) })
                 ListRow("Terms & Conditions", "Rules for using ProMoney", { go(com.promoney.app.ui.shell.R.TERMS) })
-            }
-            SectionCard("Open-source libraries") {
-                Text("Jetpack Compose, Material 3, Room, WorkManager, Hilt, supabase-kt, Ktor, kotlinx.serialization, Google ML Kit Text Recognition (Apache 2.0). Fonts: Inter and JetBrains Mono (SIL Open Font License 1.1).", style = MaterialTheme.typography.bodySmall)
             }
             TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }) { Text("App permissions") }
             com.promoney.app.ui.components.AuraXpertsSignature(Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp))
@@ -300,11 +325,12 @@ fun SyncScreen(back: () -> Unit) {
                     Text(when {
                         e.errorCode?.startsWith("financial_field_conflict") == true -> "Changed on another device too (amount, date or account). Choose which version to keep."
                         e.errorCode == "deleted_on_server" -> "Deleted on another device."
-                        else -> "The server refused this change (${e.errorCode})."
+                        else -> "This change could not be saved: " + com.promoney.app.ui.components.stringResourceSafe(e.errorCode ?: "generic")
                     })
+                    val refused = e.state == "REJECTED"
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { r.write { r.sync.retry(e.entryId); r.sync.syncOnce() } }) { Text("Keep mine") }
-                        OutlinedButton(onClick = { r.write { r.sync.discard(e.entryId) } }) { Text("Keep theirs") }
+                        OutlinedButton(onClick = { r.write { r.sync.retry(e.entryId); r.sync.syncOnce() } }) { Text(if (refused) "Try again" else "Keep mine") }
+                        OutlinedButton(onClick = { r.write { r.sync.discard(e.entryId) } }) { Text(if (refused) "Undo my change" else "Keep theirs") }
                     }
                 }
             }

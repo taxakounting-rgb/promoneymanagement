@@ -40,6 +40,17 @@ import java.time.LocalDate
  */
 @Composable
 fun TransferScreen(back: () -> Unit, initialPurpose: String = "transfer", presetTo: String? = null) {
+    var title by remember { mutableStateOf(if (initialPurpose == "card_payment") "Pay credit card" else "Transfer") }
+    ScreenScaffold(title, onBack = back) { pad ->
+        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            TransferFields(back, initialPurpose, presetTo) { title = if (it == "card_payment") "Pay credit card" else "Transfer" }
+        }
+    }
+}
+
+/** The transfer form itself; also shown inside New Transaction when "Transfer" is picked. */
+@Composable
+fun TransferFields(done: () -> Unit, initialPurpose: String = "transfer", presetTo: String? = null, onPurpose: (String) -> Unit = {}) {
     val r = repos()
     val toast = LocalToaster.current
     val accounts by r.ledger.accounts.collectAsState(initial = emptyList())
@@ -59,35 +70,31 @@ fun TransferScreen(back: () -> Unit, initialPurpose: String = "transfer", preset
     val dst = accounts.firstOrNull { it.id == to }
     val targets = accounts.filter { !it.archived && it.id != from && (purpose != "card_payment" || it.entity.type == "credit_card") }
 
-    ScreenScaffold(if (purpose == "card_payment") "Pay credit card" else "Transfer", onBack = back) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Chips(listOf("transfer", "card_payment", "savings_deposit", "cash_withdrawal"), purpose,
-                { mapOf("transfer" to "Transfer", "card_payment" to "Card payment", "savings_deposit" to "To savings", "cash_withdrawal" to "Cash withdrawal")[it]!! }) { purpose = it }
-            Picker("From", accounts.filter { !it.archived && it.entity.type != "credit_card" }, src, { "${it.name} · ${it.currency}" }, { from = it.id })
-            Picker("To", targets, dst, { "${it.name} · ${it.currency}" }, { to = it.id })
-            AmountField(amount, { amount = it; error = null }, src?.currency ?: "PKR", minorUnits = r.ledger.minorUnits(src?.currency ?: "PKR"))
-            if (src != null && dst != null && src.currency != dst.currency)
-                AmountField(received, { received = it }, dst.currency, "Amount received", minorUnits = r.ledger.minorUnits(dst.currency))
-            AmountField(fee, { fee = it }, src?.currency ?: "PKR", "Bank fee (optional)", minorUnits = r.ledger.minorUnits(src?.currency ?: "PKR"))
-            DateField(LocalDate.parse(date), { date = it.toString() })
-            TextInput(description, { description = it }, "Description (optional)")
-            Text(if (purpose == "card_payment") "Paying a credit card is a transfer — it is not counted as an expense (the purchases already were)."
-                 else "Transfers are not counted as income or expenses.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            ErrorMessage(error)
-            PrimaryButton("Save", saving, {
-                val s = src ?: run { error = "account_not_found"; return@PrimaryButton }
-                val d = dst ?: run { error = "required"; return@PrimaryButton }
-                val (amt, e) = parseAmount(amount, r.ledger.minorUnits(s.currency))
-                if (amt == null) { error = e; return@PrimaryButton }
-                val (rec, e2) = if (s.currency != d.currency) parseAmount(received, r.ledger.minorUnits(d.currency)) else null to null
-                if (s.currency != d.currency && rec == null) { error = e2 ?: "fx_to_amount_required"; return@PrimaryButton }
-                val (f, e3) = parseOptionalAmount(fee, r.ledger.minorUnits(s.currency))
-                if (e3 != null) { error = e3; return@PrimaryButton }
-                saving = true
-                r.write({ err -> saving = false; if (err == null) { toast("Saved"); back() } else error = err }) {
-                    r.ledger.transfer(s.id, d.id, amt, LocalDate.parse(date), purpose, rec, description.ifBlank { null }, f ?: BigDecimal.ZERO)
-                }
-            })
+    Chips(listOf("transfer", "card_payment", "savings_deposit", "cash_withdrawal"), purpose,
+        { mapOf("transfer" to "Transfer", "card_payment" to "Card payment", "savings_deposit" to "To savings", "cash_withdrawal" to "Cash withdrawal")[it]!! }) { purpose = it; onPurpose(it) }
+    Picker("From", accounts.filter { !it.archived && it.entity.type != "credit_card" }, src, { "${it.name} · ${it.currency}" }, { from = it.id })
+    Picker("To", targets, dst, { "${it.name} · ${it.currency}" }, { to = it.id })
+    AmountField(amount, { amount = it; error = null }, src?.currency ?: "PKR", minorUnits = r.ledger.minorUnits(src?.currency ?: "PKR"))
+    if (src != null && dst != null && src.currency != dst.currency)
+        AmountField(received, { received = it }, dst.currency, "Amount received", minorUnits = r.ledger.minorUnits(dst.currency))
+    AmountField(fee, { fee = it }, src?.currency ?: "PKR", "Bank fee (optional)", minorUnits = r.ledger.minorUnits(src?.currency ?: "PKR"))
+    DateField(LocalDate.parse(date), { date = it.toString() })
+    TextInput(description, { description = it }, "Description (optional)")
+    Text(if (purpose == "card_payment") "Paying a credit card is a transfer — it is not counted as an expense (the purchases already were)."
+         else "Transfers are not counted as income or expenses.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    ErrorMessage(error)
+    PrimaryButton("Save", saving, {
+        val s = src ?: run { error = "account_not_found"; return@PrimaryButton }
+        val d = dst ?: run { error = "required"; return@PrimaryButton }
+        val (amt, e) = parseAmount(amount, r.ledger.minorUnits(s.currency))
+        if (amt == null) { error = e; return@PrimaryButton }
+        val (rec, e2) = if (s.currency != d.currency) parseAmount(received, r.ledger.minorUnits(d.currency)) else null to null
+        if (s.currency != d.currency && rec == null) { error = e2 ?: "fx_to_amount_required"; return@PrimaryButton }
+        val (f, e3) = parseOptionalAmount(fee, r.ledger.minorUnits(s.currency))
+        if (e3 != null) { error = e3; return@PrimaryButton }
+        saving = true
+        r.write({ err -> saving = false; if (err == null) { toast("Transfer saved"); done() } else error = err }) {
+            r.ledger.transfer(s.id, d.id, amt, LocalDate.parse(date), purpose, rec, description.ifBlank { null }, f ?: BigDecimal.ZERO)
         }
-    }
+    })
 }

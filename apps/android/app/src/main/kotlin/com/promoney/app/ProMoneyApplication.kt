@@ -18,8 +18,11 @@ class ProMoneyApplication : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
-        Notifier.createChannels(this)
-        SyncWorker.schedulePeriodic(this)
-        ReminderWorker.scheduleDaily(this)
+        // Off the main thread: WorkManager's first use opens its database, which would delay the first frame.
+        Thread({
+            Notifier.createChannels(this)
+            SyncWorker.schedulePeriodic(this)
+            ReminderWorker.scheduleDaily(this)
+        }, "promoney-startup").start()
     }
 }

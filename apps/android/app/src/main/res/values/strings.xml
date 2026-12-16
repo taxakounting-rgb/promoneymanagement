@@ -64,7 +64,9 @@
     <string name="error_invalid_name">Enter your name (up to 100 characters).</string>
     <string name="error_invalid_email">Enter a valid email address.</string>
     <string name="error_weak_password">Password must be at least 8 characters.</string>
-    <string name="error_user_exists">An account with this email already exists.</string>
+    <string name="error_user_exists">An account with this email already exists. Sign in instead.</string>
+    <string name="error_signups_closed">New sign-ups are closed right now. Please try again later.</string>
+    <string name="error_email_send_failed">We could not send the email right now. Please try again in a few minutes.</string>
     <string name="error_invalid_credentials">Email or password is incorrect.</string>
     <string name="error_rate_limited">Too many attempts. Please wait a moment.</string>
     <string name="error_required">This field is required.</string>
@@ -97,6 +99,7 @@
     <string name="error_invitation_email_mismatch">This invitation was sent to a different email address.</string>
     <string name="error_invitation_expired">This invitation has expired.</string>
     <string name="error_invitation_not_found">Invitation not found.</string>
+    <string name="error_join_code_invalid">That code is wrong or has expired. Ask for a new code.</string>
     <string name="error_last_admin_cannot_leave">Make another member an admin before leaving.</string>
     <string name="error_not_authenticated">Please sign in again.</string>
     <string name="error_onboarding_account_type_not_allowed">Choose cash, bank or wallet.</string>
@@ -126,4 +129,19 @@
     <string name="error_file_too_large">Files must be 25 MB or smaller.</string>
     <string name="error_already_matches">Already matches the statement — nothing to adjust.</string>
     <string name="error_not_found">Not found. It may have been deleted on another device.</string>
+    <string name="error_server_update_needed">Your ProMoney server needs an update. Open the Supabase SQL Editor and run backend/supabase/setup/supabase-upgrade.sql once, then try again.</string>
+    <string name="error_code_generation_failed">Could not make a code. Please try again.</string>
+    <string name="error_committee_not_found">Committee not found.</string>
+    <string name="error_committee_not_active">This committee is completed or cancelled.</string>
+    <string name="error_invalid_committee">Check the members, round number and frequency.</string>
+    <string name="error_committee_currency_mismatch">Choose an account in the committee\'s currency.</string>
+    <string name="error_committee_round_already_paid">This round is already paid.</string>
+    <string name="error_committee_payout_already_received">You already received the committee pot.</string>
+    <string name="error_committee_date_before_start">The date can\'t be before the committee started.</string>
+    <string name="error_committee_payment_not_found">Payment not found.</string>
+    <string name="error_invalid_debt">Check the name, dates, interest rate and number of months.</string>
+    <string name="error_debt_charge_paid">This charge is already paid. Undo the payment first.</string>
+    <string name="error_debt_payment_not_found">Payment not found. It may already be removed.</string>
+    <string name="error_debt_charge_not_found">Charge not found. It may already be removed.</string>
+    <string name="error_invalid_input">Some details are not valid. Please check them and try again.</string>
 </resources>

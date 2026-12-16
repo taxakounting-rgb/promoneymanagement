@@ -49,8 +49,8 @@ import java.time.LocalDate
 /**
  * The offline guarantees of docs/architecture/sync-state-machine.md, exercised
  * through the real Room database, LedgerRepository and SyncEngine against a
- * mocked PostgREST: nothing is lost, nothing is duplicated, money conflicts are
- * never auto-resolved, and pulls never overwrite pending local edits.
+ * mocked PostgREST: nothing is lost, nothing is duplicated, a conflicting edit is
+ * applied on top of the server's latest version, and pulls never overwrite pending local edits.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = android.app.Application::class)
@@ -90,6 +90,7 @@ class SyncEngineTest {
         db = Room.inMemoryDatabaseBuilder(ctx, AppDatabase::class.java).allowMainThreadQueries().build()
         kotlinx.coroutines.runBlocking {
             db.ledger().upsertAccounts(listOf(AccountEntity(acct, "HBL Current", "bank_current", "PKR", false, true, "150000.50", "2026-12-01", null, null, null, null, "150000.50", 1)))
+            db.kv().put(com.promoney.app.data.local.KvEntity(SyncEngine.KEY_OWNER, uid))   // this phone's data is the test user's
         }
     }
 
@@ -146,23 +147,63 @@ class SyncEngineTest {
     private fun serverRow(id: String, amount: String, description: String, version: Int) =
         """[{"id":"$id","account_id":"$acct","kind":"expense","status":"posted","amount":$amount,"currency_code":"PKR","account_amount":$amount,"txn_date":"2026-12-01","description":"$description","notes":null,"version":$version,"deleted_at":null}]"""
 
-    @Test fun moneyConflictIsParkedNeverAutoResolved() = runTest {
+    @Test fun moneyConflictAppliesYourLatestEditWithoutAsking() = runTest {
         val (sync, ledger) = engine()
         val id = "70000000-0000-0000-0000-0000000000aa"
         seedConfirmed(id)
-        handler = { r, _ -> when {
-            path(r).endsWith("/rest/v1/transactions") && r.method == HttpMethod.Patch ->
-                ok("""{"code":"PM409","message":"version_conflict","details":null,"hint":null}""", HttpStatusCode.Conflict)
+        var patches = 0
+        handler = { r, body -> when {
+            path(r).endsWith("/rest/v1/transactions") && r.method == HttpMethod.Patch -> {
+                patches++
+                if (patches == 1) ok("""{"code":"PM409","message":"version_conflict","details":null,"hint":null}""", HttpStatusCode.Conflict)
+                else {
+                    val sent = AppJson.parseToJsonElement(body).jsonObject
+                    assertEquals("2", sent["version"]!!.jsonPrimitive.content)       // sent on top of the server's latest version
+                    assertEquals("150.00", sent["amount"]!!.jsonPrimitive.content)   // your edit wins
+                    ok("", HttpStatusCode.NoContent)
+                }
+            }
             path(r).endsWith("/rest/v1/transactions") && r.method == HttpMethod.Get -> ok(serverRow(id, "120.00", "Fuel", 2))   // other device changed the amount
             path(r).endsWith("/rpc/sync_pull") -> ok(emptyFeed())
             else -> ok("[]")
         } }
         ledger.updateTransaction(id, BigDecimal("150.00"), LocalDate.of(2026, 12, 1), null, "Fuel", null, acct)
+        sync.syncOnce()   // 409 → re-queued with the server version, no "needs your decision"
+        assertTrue(db.outbox().observeAll().first().none { it.state == "PARKED" })
         sync.syncOnce()
-        val all = db.outbox().observeAll().first()
-        assertEquals("PARKED", all.single().state)
-        assertTrue(all.single().errorCode!!.contains("amount"))
-        assertEquals("150.00", db.ledger().transaction(id)!!.amount)          // local edit kept for the user to decide
+        assertEquals(2, patches)
+        assertEquals(0, db.outbox().observeAll().first().size)
+        assertEquals("150.00", db.ledger().transaction(id)!!.amount)
+    }
+
+    @Test fun editedAmountAlsoSendsAccountAmountAndOldRefusedEditsAreRepaired() = runTest {
+        val (sync, ledger) = engine()
+        val id = "70000000-0000-0000-0000-0000000000cc"
+        seedConfirmed(id)
+        val sentBodies = mutableListOf<kotlinx.serialization.json.JsonObject>()
+        handler = { r, body -> when {
+            path(r).endsWith("/rest/v1/transactions") && r.method == HttpMethod.Patch -> {
+                val b = AppJson.parseToJsonElement(body).jsonObject; sentBodies += b
+                // The server rule: same currency means amount == account_amount.
+                if (b["account_amount"]?.jsonPrimitive?.content != b["amount"]?.jsonPrimitive?.content)
+                    ok("""{"code":"PM422","message":"account_amount_mismatch"}""", HttpStatusCode.BadRequest)
+                else ok("", HttpStatusCode.NoContent)
+            }
+            path(r).endsWith("/rpc/sync_pull") -> ok(emptyFeed())
+            else -> ok("[]")
+        } }
+        ledger.updateTransaction(id, BigDecimal("175.00"), LocalDate.of(2026, 12, 1), null, "Fuel", null, acct)
+        assertTrue(sync.syncOnce())
+        assertEquals("175.00", sentBodies.single()["account_amount"]!!.jsonPrimitive.content)
+        assertEquals(0, db.outbox().observeAll().first().size)
+
+        // An edit saved by an older version (amount only) that the server refused is fixed and sent again.
+        db.outbox().upsert(com.promoney.app.data.local.OutboxEntity("old-entry", id, "update", "transactions", """{"amount":"180.00"}""", null, 1,
+            "REJECTED", 1, 0, "account_amount_mismatch", 0, "Edit transaction"))
+        sentBodies.clear()
+        assertTrue(sync.syncOnce())
+        assertEquals("180.00", sentBodies.single()["account_amount"]!!.jsonPrimitive.content)
+        assertEquals(0, db.outbox().observeAll().first().size)
     }
 
     @Test fun nonFinancialConflictMergesAndRetries() = runTest {
@@ -207,5 +248,75 @@ class SyncEngineTest {
         assertEquals("100", db.ledger().transaction(mine)!!.amount)            // pending local edit untouched
         assertEquals("75.00", db.ledger().transaction(other)!!.amount)         // other device's row applied
         assertEquals("42", db.kv().get("cursor:$uid"))
+    }
+
+    @Test fun anotherAccountsDataIsWipedWhenADifferentAccountSignsIn() = runTest {
+        val (sync, _) = engine()
+        db.kv().put(com.promoney.app.data.local.KvEntity(SyncEngine.KEY_OWNER, "11111111-1111-1111-1111-111111111111"))
+        assertEquals(1, db.ledger().accounts().size)
+        assertEquals(SyncEngine.OwnerCheck.OTHER_ACCOUNT_WIPED, sync.ensureOwner())
+        assertEquals(0, db.ledger().accounts().size)                               // the previous account's figures are gone
+        assertEquals(uid, db.kv().get(SyncEngine.KEY_OWNER))
+        assertEquals(SyncEngine.OwnerCheck.SAME, sync.ensureOwner())                // same account next time: nothing wiped
+    }
+
+    @Test fun anOlderAccountsDataWithUnsentChangesIsWipedWhenTheServerDoesNotKnowIt() = runTest {
+        // Data left by an older version: no owner recorded, a change still waiting ("Cash · pending").
+        val (sync, ledger) = engine()
+        db.kv().clear()
+        handler = { r, _ -> if (r.method == HttpMethod.Post) throw IOException("offline") else ok("[]") }
+        ledger.addTransaction(LedgerRepository.NewTxn("expense", acct, BigDecimal("10"), "PKR", LocalDate.of(2026, 12, 2), null, "Tea"))
+        db.kv().clear()
+        assertTrue(db.outbox().ready(Long.MAX_VALUE).isNotEmpty())
+        // The signed-in account cannot see these accounts on the server: they belong to someone else.
+        assertEquals(SyncEngine.OwnerCheck.UNKNOWN_WIPED, sync.ensureOwner())
+        assertEquals(0, db.ledger().accounts().size)
+        assertTrue(db.outbox().ready(Long.MAX_VALUE).isEmpty())
+        assertEquals(uid, db.kv().get(SyncEngine.KEY_OWNER))
+    }
+
+    @Test fun ownDataFromAnOlderVersionIsKept() = runTest {
+        val (sync, _) = engine()
+        db.kv().clear()
+        handler = { r, _ -> if (path(r).endsWith("/rest/v1/accounts")) ok("""[{"id":"$acct"}]""") else ok("[]") }
+        assertEquals(SyncEngine.OwnerCheck.SAME, sync.ensureOwner())
+        assertEquals(1, db.ledger().accounts().size)
+        assertEquals(uid, db.kv().get(SyncEngine.KEY_OWNER))
+    }
+
+    @Test fun nothingIsSentOrPulledWhileTheOwnerCannotBeChecked() = runTest {
+        val (sync, _) = engine()
+        db.kv().clear()
+        requests.clear()
+        handler = { _, _ -> throw IOException("offline") }
+        assertEquals(SyncEngine.OwnerCheck.UNVERIFIED, sync.ensureOwner())
+        assertFalse(sync.syncOnce())
+        assertTrue(requests.none { it.first.method == HttpMethod.Post })   // no push, no pull
+        assertEquals(null, db.kv().get(SyncEngine.KEY_OWNER))              // checked again next time
+    }
+
+    @Test fun aNewSignUpNeverKeepsWhatIsOnThePhone() = runTest {
+        val (sync, _) = engine()
+        db.kv().clear()
+        handler = { _, _ -> ok("""[{"id":"$acct"}]""") }
+        assertEquals(SyncEngine.OwnerCheck.OTHER_ACCOUNT_WIPED, sync.ensureOwner(newAccount = true))
+        assertEquals(0, db.ledger().accounts().size)
+        assertEquals(SyncEngine.OwnerCheck.SAME, sync.ensureOwner(newAccount = true))   // same account again: kept
+    }
+
+    @Test fun aSyncRunningDuringSignOutWritesNothingAfterTheWipe() = runTest {
+        val (sync, _) = engine()
+        val other = "70000000-0000-0000-0000-0000000000dd"
+        handler = { r, _ -> when {
+            path(r).endsWith("/rpc/sync_pull") -> {
+                sync.wipe()   // the user signs out while this page is on its way
+                ok("""{"changes":[{"table":"transactions","seq":7,"row":${serverRow(other, "75.00", "Old account", 1).trim('[', ']')}}],"next_cursor":7,"has_more":false}""")
+            }
+            else -> ok("[]")
+        } }
+        assertFalse(sync.syncOnce())
+        assertEquals(null, db.ledger().transaction(other))
+        assertEquals(0, db.ledger().accounts().size)
+        assertEquals(null, db.kv().get("cursor:$uid"))
     }
 }

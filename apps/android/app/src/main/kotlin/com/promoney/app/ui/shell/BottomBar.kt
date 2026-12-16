@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,28 +41,33 @@ import com.promoney.app.ui.theme.ActionGradient
 import com.promoney.app.ui.theme.LocalFinanceColors
 
 /**
- * Home | Stats | (+) | Plan | More. The "+" (New transaction) sits inside the bar, in line with the
- * tabs, so there is no raised button and no empty gap around it.
+ * Home | Stats | (+) | Plan | More. The "+" (New transaction) is raised a little above the bar,
+ * centred exactly over the middle slot (five equal slots), with a ring in the bar colour so it
+ * reads as cut into the bar on every screen width.
  */
 @Composable
 fun ProMoneyBottomBar(route: String?, onTab: (String) -> Unit, onAdd: () -> Unit) {
     val fc = LocalFinanceColors.current
-    Column(Modifier.fillMaxWidth().shadow(16.dp, ambientColor = Color(0x220A5BFF), spotColor = Color(0x220A5BFF))
-        .background(MaterialTheme.colorScheme.surface).navigationBarsPadding()) {
-        HorizontalDivider(color = fc.border)
-        Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
-            Tab("Home", Icons.Filled.Home, route == R.HOME) { onTab(R.HOME) }
-            Tab("Stats", Icons.Filled.InsertChart, route == R.STATS) { onTab(R.STATS) }
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                Box(Modifier.size(48.dp)
-                    .shadow(8.dp, CircleShape, ambientColor = Color(0x440A5BFF), spotColor = Color(0x660A5BFF))
-                    .clip(CircleShape).background(Brush.linearGradient(ActionGradient))
-                    .pressable(label = "New transaction", onClick = onAdd), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.Add, "New transaction", tint = Color.White, modifier = Modifier.size(26.dp))
-                }
+    val bar = MaterialTheme.colorScheme.surface
+    Box(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().shadow(16.dp, ambientColor = Color(0x220A5BFF), spotColor = Color(0x220A5BFF))
+            .background(bar).navigationBarsPadding()) {
+            HorizontalDivider(color = fc.border)
+            Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
+                Tab("Home", Icons.Filled.Home, route == R.HOME) { onTab(R.HOME) }
+                Tab("Stats", Icons.Filled.InsertChart, route == R.STATS) { onTab(R.STATS) }
+                Box(Modifier.weight(1f))   // the raised + sits over this slot
+                Tab("Plan", Icons.Filled.PieChart, route == R.PLAN) { onTab(R.PLAN) }
+                Tab("More", Icons.Filled.GridView, route == R.MORE) { onTab(R.MORE) }
             }
-            Tab("Plan", Icons.Filled.PieChart, route == R.PLAN) { onTab(R.PLAN) }
-            Tab("More", Icons.Filled.GridView, route == R.MORE) { onTab(R.MORE) }
+        }
+        Box(Modifier.align(Alignment.TopCenter).offset(y = (-18).dp).size(62.dp).clip(CircleShape).background(bar), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(54.dp)
+                .shadow(10.dp, CircleShape, ambientColor = Color(0x660A5BFF), spotColor = Color(0x990A5BFF))
+                .clip(CircleShape).background(Brush.linearGradient(ActionGradient))
+                .pressable(label = "New transaction", onClick = onAdd), contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.Add, "New transaction", tint = Color.White, modifier = Modifier.size(28.dp))
+            }
         }
     }
 }

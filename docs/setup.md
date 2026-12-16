@@ -11,7 +11,7 @@ Everything ProMoney needs to run starts on **free plans with no credit card**, e
 | 3 | [Resend](#3-resend-email) | 3,000 emails/month: password-reset links, optional verification links, reminders | Phase 1 |
 | 4 | [Cloudinary](#4-cloudinary-images) | 25 GB storage + 25 GB CDN: receipts, avatars, vault images | Phase 6 |
 | 5 | [Open Exchange Rates](#5-open-exchange-rates-fx) | 1,000 calls/month: daily FX refresh | Phase 7 |
-| 6 | [Groq](#6-groq-or-google-gemini-ai-insights) (or Gemini) | Monthly AI narrative from aggregates only | Phase 7 |
+| 6 | [Groq](#6-groq-or-google-gemini-ai-insights) (or Gemini) | Monthly AI narrative from aggregates only (not used by the Android app since 0.7.0, which computes its monthly summary on the phone) | Phase 7 |
 | 7 | [FCM / APNs / Web Push](#7-push-notifications) | Push notifications (always free) | Phase 4 |
 | 8 | [Android](#8-android-app) | Build + Play internal track | Phase 1 / 8 |
 | 9 | [iOS](#9-ios-app) | Build + TestFlight | Phase 1 / 8 |
@@ -24,6 +24,8 @@ Create **one project per environment**: `promoney-dev`, `promoney-staging`, `pro
 
 ### 1.1 Database
 Option A, no tools: Dashboard → **SQL Editor** → paste all of [`backend/supabase/setup/supabase-setup.sql`](../backend/supabase/setup/supabase-setup.sql) → **Run** (once per project). It is generated from the migrations by `node backend/supabase/scripts/build-setup-sql.mjs` (CI fails if it is stale).
+
+**Upgrading a project set up with an older version** (for example when the app shows "Server update needed", or Family code / Committees say the server needs an update): Dashboard → **SQL Editor** → paste all of [`backend/supabase/setup/supabase-upgrade.sql`](../backend/supabase/setup/supabase-upgrade.sql) → **Run**. It holds the migrations from 1600 onward, every one safe to run again, so running it on an up-to-date project changes nothing. The app checks `public.app_schema_version()` (currently 2000) at start.
 
 Option B, Supabase CLI (recommended once you have more than one environment):
 ```bash
@@ -51,8 +53,10 @@ Dashboard → **Authentication**:
 | Sessions → Time-box user sessions | 30 days | 30-day refresh lifetime |
 | URL Configuration → Site URL | `https://app.<your-domain>` (or the Vercel URL) | Email links |
 | URL Configuration → Redirect URLs | `https://app.<domain>/auth/callback`, `http://localhost:3000/auth/callback`, `promoney://auth-callback` | Web + mobile deep links |
-| Email Templates → Reset password | Keep the **link** (`{{ .ConfirmationURL }}`), do not use `{{ .Token }}` | Reset by link, never by code |
-| Email Templates → Magic link | Keep the link | Used by the optional "Verify email" banner |
+| Emails → Templates → Magic link | Subject "Verify your ProMoney email", body = [`backend/supabase/templates/magic_link.html`](../backend/supabase/templates/magic_link.html) | Used only by the optional "Verify email" banner; the default text says "Your sign-in link", which confuses users |
+| Emails → Templates → Reset password | Subject "Reset your ProMoney password", body = [`recovery.html`](../backend/supabase/templates/recovery.html) (keeps the **link** `{{ .ConfirmationURL }}`, never `{{ .Token }}`) | Reset by link, never by code |
+| Emails → Templates → Change email address | Subject "Confirm your new ProMoney email", body = [`email_change.html`](../backend/supabase/templates/email_change.html) | Branded |
+| Emails → Templates → Confirm signup | Subject "Confirm your ProMoney account", body = [`confirmation.html`](../backend/supabase/templates/confirmation.html) | Unused while Confirm email is off |
 | Providers → Google / Apple | Optional; add client IDs when ready (Apple is required for App Store if any social login is offered) | One-tap sign-in |
 
 ### 1.3 Storage
@@ -79,10 +83,18 @@ Functions live in `backend/supabase/functions/`; their contract is [`shared/api-
    `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_APP_URL` (e.g. `https://app.<domain>`), later `NEXT_PUBLIC_VAPID_PUBLIC_KEY`.
 3. Every pull request gets a preview deployment; merges to `main` deploy production. HSTS and security headers come from `apps/web/next.config.mjs`.
 
+### 2.1 Admin panel (second Vercel project)
+1. In the Supabase SQL Editor, run `backend/supabase/setup/supabase-upgrade.sql` (adds schema version 2500).
+2. Make your own ProMoney account the first owner:
+   `select private.grant_platform_admin('you@example.com', 'owner');`
+3. Vercel → Add New → Project → the same repo → **Root Directory: `apps/admin`**.
+   Environment variables: `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` (the same public values as the web app). Never add the service-role key.
+4. Open the new URL, sign in with that account, and add other admins from **Admins**. Details: [apps/admin/README.md](../apps/admin/README.md).
+
 ## 3. Resend (email)
 1. resend.com → add and verify your sending domain (SPF + DKIM DNS records).
 2. Create an API key (sending access only).
-3. Supabase → Authentication → **SMTP Settings** → enable custom SMTP: host `smtp.resend.com`, port `465`, user `resend`, password = the API key, sender `ProMoney <no-reply@your-domain>`. Supabase's built-in mailer is rate-limited to a few emails per hour, so custom SMTP is required for real users.
+3. Supabase → Authentication → **Emails → SMTP Settings** → enable custom SMTP: host `smtp.resend.com`, port `465`, user `resend`, password = the API key, **Sender email** `no-reply@your-domain`, **Sender name** `ProMoney`. Until this is set, auth emails come from "Supabase Auth <noreply@mail.app.supabase.io>"; Supabase's built-in mailer is also rate-limited to a few emails per hour, so custom SMTP is required for real users.
 4. `supabase secrets set RESEND_API_KEY=...` for reminder / monthly-summary emails sent by `/v1/send-email`.
 
 ## 4. Cloudinary (images)

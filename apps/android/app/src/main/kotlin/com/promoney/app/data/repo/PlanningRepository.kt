@@ -6,8 +6,11 @@ import com.promoney.app.data.remote.BudgetCategoryDto
 import com.promoney.app.data.remote.BudgetDto
 import com.promoney.app.data.remote.CardStatementDto
 import com.promoney.app.data.remote.CardSummaryDto
+import com.promoney.app.data.remote.CommitteeDto
+import com.promoney.app.data.remote.CommitteePaymentDto
 import com.promoney.app.data.remote.CreditCardDto
 import com.promoney.app.data.remote.DebtBalanceDto
+import com.promoney.app.data.remote.DebtChargeDto
 import com.promoney.app.data.remote.DebtDto
 import com.promoney.app.data.remote.DebtPaymentDto
 import com.promoney.app.data.remote.DebtScheduleDto
@@ -20,12 +23,14 @@ import com.promoney.app.data.remote.SavingsGoalDto
 import com.promoney.app.data.remote.row
 import com.promoney.core.finance.Amortization
 import com.promoney.core.finance.Budgets
+import com.promoney.core.finance.Committees
+import kotlinx.coroutines.async
 import java.math.BigDecimal
 import java.time.LocalDate
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** Budgets, credit cards + EMI, personal debts, savings goals, emergency fund (online; RLS-protected). */
+/** Budgets, credit cards + EMI, personal debts, committees, savings goals, emergency fund (online; RLS-protected). */
 @Singleton
 class PlanningRepository @Inject constructor(private val remote: Remote, private val ledger: LedgerRepository) {
 
@@ -130,8 +135,8 @@ class PlanningRepository @Inject constructor(private val remote: Remote, private
     suspend fun card(id: String) = remote.one<CreditCardDto>("credit_cards", id)
     suspend fun statements(cardId: String) = remote.list<CardStatementDto>("card_statements", orderBy = "statement_date", ascending = false) { eq("card_id", cardId) }
     suspend fun updateCard(c: CreditCardDto, limit: BigDecimal, statementDay: Int, dueDays: Int?, apr: BigDecimal?, minPct: BigDecimal?) =
-        remote.update("credit_cards", c.id, c.version, row("credit_limit" to limit, "statement_day" to statementDay, "payment_due_days" to dueDays,
-            "interest_rate_apr" to apr, "min_payment_percent" to minPct))
+        remote.update("credit_cards", c.id, c.version, row("credit_limit" to limit, "statement_day" to statementDay, "payment_due_days" to (dueDays ?: 20),
+            "interest_rate_apr" to apr, "min_payment_percent" to (minPct ?: BigDecimal(5))))
 
     // ------------------------------------------------------------------ EMI plans
     suspend fun plans(cardId: String? = null) = remote.list<InstallmentPlanDto>("card_installment_plans", orderBy = "first_due_date") {
@@ -176,17 +181,36 @@ class PlanningRepository @Inject constructor(private val remote: Remote, private
     suspend fun debtSchedule(id: String) = remote.list<DebtScheduleDto>("debt_schedule", orderBy = "seq_no") { eq("debt_id", id) }
     suspend fun debtPayments(id: String) = remote.list<DebtPaymentDto>("debt_payments", orderBy = "payment_date", ascending = false) { eq("debt_id", id) }
 
+    suspend fun debtCharges(id: String) = remote.list<DebtChargeDto>("debt_charges", orderBy = "charge_date", ascending = false) { eq("debt_id", id) }
+
+    /**
+     * Adds a debt in one server step (with its installment schedule). With [moveMoney] and an account, the borrowed
+     * money goes into that account (or the lent money leaves it).
+     */
     suspend fun createDebt(direction: String, type: String, counterparty: String, email: String?, currency: String, principal: BigDecimal,
                            start: LocalDate, due: LocalDate?, method: String, rate: BigDecimal?, tenure: Int?, firstDue: LocalDate?,
-                           linkedAccountId: String?, notes: String?): String {
+                           linkedAccountId: String?, notes: String?, moveMoney: Boolean = false): String {
         val id = Remote.newId()
-        remote.insert("debts", row("id" to id, "direction" to direction, "debt_type" to type, "counterparty_name" to counterparty,
-            "counterparty_email" to email, "currency_code" to currency, "principal" to principal, "start_date" to start.toString(),
-            "due_date" to due?.toString(), "interest_method" to method, "annual_rate" to rate, "tenure_months" to tenure,
-            "first_due_date" to firstDue?.toString(), "linked_account_id" to linkedAccountId, "notes" to notes))
-        if (method == "reducing_balance" || method == "flat") remote.rpc("generate_debt_schedule", row("p_debt_id" to id))
+        remote.rpc("create_debt", row("p_id" to id, "p_direction" to direction, "p_type" to type, "p_name" to counterparty,
+            "p_email" to email, "p_currency" to currency, "p_principal" to principal, "p_start" to start.toString(),
+            "p_due" to due?.toString(), "p_method" to method, "p_rate" to rate, "p_tenure" to tenure,
+            "p_first_due" to firstDue?.toString(), "p_account" to linkedAccountId, "p_notes" to notes,
+            "p_move_money" to (moveMoney && linkedAccountId != null), "p_txn_id" to Remote.newId()))
+        if (moveMoney && linkedAccountId != null) ledger.syncNow()
         return id
     }
+
+    /** Details always change; amount, dates, interest and account only while nothing has been paid (debt_has_payments). */
+    suspend fun updateDebt(id: String, type: String, counterparty: String, email: String?, principal: BigDecimal, start: LocalDate, due: LocalDate?,
+                           method: String, rate: BigDecimal?, tenure: Int?, firstDue: LocalDate?, linkedAccountId: String?, notes: String?) {
+        remote.rpc("update_debt", row("p_id" to id, "p_type" to type, "p_name" to counterparty, "p_email" to email, "p_principal" to principal,
+            "p_start" to start.toString(), "p_due" to due?.toString(), "p_method" to method, "p_rate" to rate, "p_tenure" to tenure,
+            "p_first_due" to firstDue?.toString(), "p_account" to linkedAccountId, "p_notes" to notes))
+        ledger.syncNow()
+    }
+
+    /** Removes the debt with its payments, charges, schedule and every account entry they made. */
+    suspend fun deleteDebt(id: String) { remote.rpc("delete_debt", row("p_id" to id)); ledger.syncNow() }
 
     /** Server allocates interest first, then principal; updates the linked account in the same transaction. */
     suspend fun recordDebtPayment(debtId: String, amount: BigDecimal, date: LocalDate, accountId: String?, earlySettlement: Boolean, notes: String?) {
@@ -196,10 +220,87 @@ class PlanningRepository @Inject constructor(private val remote: Remote, private
         ledger.syncNow()
     }
 
+    /** Replaces a payment with the corrected one (its account entries are rebuilt). */
+    suspend fun updateDebtPayment(paymentId: String, amount: BigDecimal, date: LocalDate, accountId: String?, earlySettlement: Boolean, notes: String?) {
+        remote.rpc("update_debt_payment", row("p_id" to paymentId, "p_new_id" to Remote.newId(), "p_amount" to amount,
+            "p_payment_date" to date.toString(), "p_account_id" to accountId, "p_is_early_settlement" to earlySettlement, "p_notes" to notes))
+        ledger.syncNow()
+    }
+
+    suspend fun deleteDebtPayment(paymentId: String) { remote.rpc("delete_debt_payment", row("p_id" to paymentId)); ledger.syncNow() }
+
     suspend fun addDebtCharge(debtId: String, amount: BigDecimal, date: LocalDate, description: String) =
         remote.insert("debt_charges", row("id" to Remote.newId(), "debt_id" to debtId, "amount" to amount, "charge_date" to date.toString(), "description" to description))
 
+    suspend fun updateDebtCharge(id: String, amount: BigDecimal, date: LocalDate, description: String) {
+        remote.rpc("update_debt_charge", row("p_id" to id, "p_amount" to amount, "p_date" to date.toString(), "p_description" to description))
+    }
+
+    suspend fun deleteDebtCharge(id: String) { remote.rpc("delete_debt_charge", row("p_id" to id)) }
+
     suspend fun setDebtStatus(d: DebtDto, status: String) = remote.update("debts", d.id, d.version, row("status" to status))
+
+    // ------------------------------------------------------------------ committees (ROSCA / "BC")
+    suspend fun committees() = remote.list<CommitteeDto>("committees", orderBy = "start_date", ascending = false)
+    suspend fun committee(id: String) = remote.one<CommitteeDto>("committees", id)
+    suspend fun committeePayments(committeeId: String? = null) =
+        remote.list<CommitteePaymentDto>("committee_payments", orderBy = "round_no") { if (committeeId != null) eq("committee_id", committeeId) }
+
+    data class CommitteeView(val committee: CommitteeDto, val payments: List<CommitteePaymentDto>, val summary: Committees.Summary) {
+        val payout: CommitteePaymentDto? get() = payments.firstOrNull { it.kind == "payout" }
+    }
+
+    fun committeeView(c: CommitteeDto, payments: List<CommitteePaymentDto>, today: LocalDate = LocalDate.now()): CommitteeView {
+        val mine = payments.filter { it.committeeId == c.id }
+        val contributions = mine.filter { it.kind == "contribution" }
+        val summary = Committees.summary(LocalDate.parse(c.startDate), Committees.Frequency.of(c.frequency), c.membersCount, c.installmentAmount,
+            c.myPayoutRound, contributions.map { it.roundNo }.toSet(), contributions.fold(BigDecimal.ZERO) { s, p -> s + p.amount },
+            mine.firstOrNull { it.kind == "payout" }?.amount, today)
+        return CommitteeView(c, mine, summary)
+    }
+
+    /** All committees with their progress, loaded in two calls. */
+    suspend fun committeeViews(): List<CommitteeView> = kotlinx.coroutines.coroutineScope {
+        val cs = async { committees() }
+        val ps = async { committeePayments() }
+        val payments = ps.await()
+        cs.await().map { committeeView(it, payments) }
+    }
+
+    /**
+     * Creates the committee and its own account on the server. Rounds already paid (and the pot,
+     * if already received) are recorded without moving money today.
+     */
+    suspend fun createCommittee(name: String, currency: String, installment: BigDecimal, members: Int, frequency: String, start: LocalDate,
+                                myRound: Int, organizer: String?, iAmOrganizer: Boolean, roundsPaid: Int, potReceived: Boolean, notes: String?): String {
+        val id = Remote.newId()
+        remote.rpc("create_committee", row("p_id" to id, "p_name" to name, "p_currency" to currency, "p_installment" to installment,
+            "p_members" to members, "p_frequency" to frequency, "p_start" to start.toString(), "p_my_round" to myRound,
+            "p_organizer_name" to organizer, "p_i_am_organizer" to iAmOrganizer, "p_rounds_already_paid" to roundsPaid,
+            "p_payout_already_received" to potReceived, "p_notes" to notes))
+        ledger.syncNow()
+        return id
+    }
+
+    /** Installment = transfer from [accountId] into the committee account; payout = transfer out of it into [accountId]. */
+    suspend fun recordCommitteePayment(committeeId: String, kind: String, round: Int, accountId: String, amount: BigDecimal, date: LocalDate, notes: String?) {
+        remote.rpc("record_committee_payment", row("p_id" to Remote.newId(), "p_committee_id" to committeeId, "p_kind" to kind, "p_round" to round,
+            "p_account_id" to accountId, "p_amount" to amount, "p_date" to date.toString(), "p_notes" to notes))
+        ledger.syncNow()
+    }
+
+    /** Edits a committee; rounds already recorded must still fit the members count (invalid_committee). */
+    suspend fun updateCommittee(id: String, name: String, installment: BigDecimal, members: Int, frequency: String, start: LocalDate, myRound: Int,
+                                organizer: String?, iAmOrganizer: Boolean, notes: String?) {
+        remote.rpc("update_committee", row("p_id" to id, "p_name" to name, "p_installment" to installment, "p_members" to members,
+            "p_frequency" to frequency, "p_start" to start.toString(), "p_my_round" to myRound, "p_organizer_name" to organizer,
+            "p_i_am_organizer" to iAmOrganizer, "p_notes" to notes))
+        ledger.syncNow()
+    }
+
+    suspend fun deleteCommitteePayment(id: String) { remote.rpc("delete_committee_payment", row("p_id" to id)); ledger.syncNow() }
+    suspend fun deleteCommittee(id: String) { remote.rpc("delete_committee", row("p_id" to id)); ledger.syncNow() }
+    suspend fun setCommitteeStatus(c: CommitteeDto, status: String) = remote.update("committees", c.id, c.version, row("status" to status))
 
     // ------------------------------------------------------------------ savings
     suspend fun goals() = remote.list<SavingsGoalDto>("savings_goals", orderBy = "created_at")
@@ -240,8 +341,18 @@ class PlanningRepository @Inject constructor(private val remote: Remote, private
         return goalId
     }
 
-    suspend fun updateEmergencyFund(ef: EmergencyFundDto, targetMonths: BigDecimal, basis: String, manualExpense: BigDecimal?) =
-        remote.update("emergency_funds", ef.id, ef.version, row("target_months" to targetMonths, "expense_basis" to basis, "manual_monthly_expense" to manualExpense))
+    /** Changes how many months the fund covers and how monthly expenses are measured; the goal's target follows. */
+    suspend fun updateEmergencyFund(fund: EmergencyFundDto, goal: SavingsGoalDto, targetMonths: BigDecimal, basis: String, manualExpense: BigDecimal?, target: BigDecimal) {
+        remote.update("emergency_funds", fund.id, fund.version, row("target_months" to targetMonths, "expense_basis" to basis,
+            "manual_monthly_expense" to if (basis == "manual") manualExpense else null))
+        if (target.compareTo(goal.targetAmount) != 0) remote.update("savings_goals", goal.id, goal.version, row("target_amount" to target))
+    }
+
+    /** Removes the emergency fund and its savings goal (soft delete; no money moves). */
+    suspend fun deleteEmergencyFund(fund: EmergencyFundDto, goal: SavingsGoalDto) {
+        remote.softDelete("emergency_funds", fund.id, fund.version)
+        remote.softDelete("savings_goals", goal.id, goal.version)
+    }
 
     /** Average monthly net expenses over the last [months] full months (local ledger, given currency). */
     suspend fun avgMonthlyExpenses(currency: String, months: Int, today: LocalDate = LocalDate.now()): BigDecimal {

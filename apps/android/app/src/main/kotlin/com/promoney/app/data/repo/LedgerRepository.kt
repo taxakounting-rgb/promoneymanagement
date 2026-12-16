@@ -90,11 +90,14 @@ class LedgerRepository @Inject constructor(
         val refundOfId: String? = null,
         val accountAmount: BigDecimal? = null,   // required when currency ≠ account currency
         val source: String = "manual",
+        val id: String? = null,                  // fixed id makes the insert idempotent (bill/subscription occurrences)
+        val recurringRuleId: String? = null,
     )
 
     /** Income, expense or refund. Card purchases are expenses on the card account — counted once. */
     suspend fun addTransaction(t: NewTxn): String {
-        val id = Remote.newId()
+        val id = t.id ?: Remote.newId()
+        if (t.id != null && dao.transaction(t.id) != null) return t.id   // already recorded on this device
         val account = dao.account(t.accountId) ?: throw IllegalArgumentException("account_not_found")
         if (t.currency != account.currencyCode && t.accountAmount == null) throw IllegalArgumentException("fx_account_amount_required")
         val entity = TxnEntity(id, t.accountId, t.kind, "posted", t.amount.toPlainString(), t.currency,
@@ -104,6 +107,7 @@ class LedgerRepository @Inject constructor(
             "id" to id, "account_id" to t.accountId, "kind" to t.kind, "amount" to t.amount, "currency_code" to t.currency,
             "account_amount" to t.accountAmount, "txn_date" to t.date.toString(), "description" to t.description, "notes" to t.notes,
             "category_id" to t.categoryId, "payment_method" to t.paymentMethod, "refund_of_id" to t.refundOfId, "source" to t.source,
+            "recurring_rule_id" to t.recurringRuleId,
         )
         db.withTransaction {
             dao.upsertTransactions(listOf(entity))
@@ -116,12 +120,23 @@ class LedgerRepository @Inject constructor(
     suspend fun updateTransaction(id: String, amount: BigDecimal, date: LocalDate, categoryId: String?, description: String?, notes: String?, accountId: String) {
         val cur = dao.transaction(id) ?: throw IllegalArgumentException("transaction_not_found")
         if (cur.transferId != null) throw IllegalArgumentException("use_compound_operation_api")
-        val base = row("amount" to BigDecimal(cur.amount), "txn_date" to cur.txnDate, "category_id" to cur.categoryId,
+        val newAccountCurrency = dao.account(accountId)?.currencyCode ?: throw IllegalArgumentException("account_not_found")
+        val oldAccountCurrency = dao.account(cur.accountId)?.currencyCode
+        // The server keeps amount (transaction currency) and account_amount (account currency) in step:
+        // in the same currency they must be equal, so both are always sent together.
+        val accountAmount: BigDecimal = when {
+            newAccountCurrency == cur.currencyCode -> amount
+            newAccountCurrency == oldAccountCurrency && BigDecimal(cur.amount).signum() != 0 ->
+                // Foreign-currency purchase: keep the charged rate when the amount is edited.
+                BigDecimal(cur.accountAmount).multiply(amount).divide(BigDecimal(cur.amount), minorUnits(newAccountCurrency), java.math.RoundingMode.HALF_EVEN)
+            else -> throw IllegalArgumentException("fx_account_amount_required")
+        }
+        val base = row("amount" to BigDecimal(cur.amount), "account_amount" to BigDecimal(cur.accountAmount), "txn_date" to cur.txnDate, "category_id" to cur.categoryId,
             "description" to cur.description, "notes" to cur.notes, "account_id" to cur.accountId)
-        val changes = row("amount" to amount, "txn_date" to date.toString(), "category_id" to categoryId,
+        val changes = row("amount" to amount, "account_amount" to accountAmount, "txn_date" to date.toString(), "category_id" to categoryId,
             "description" to description, "notes" to notes, "account_id" to accountId)
         db.withTransaction {
-            dao.upsertTransactions(listOf(cur.copy(amount = amount.toPlainString(), accountAmount = if (cur.currencyCode == dao.account(accountId)?.currencyCode) amount.toPlainString() else cur.accountAmount,
+            dao.upsertTransactions(listOf(cur.copy(amount = amount.toPlainString(), accountAmount = accountAmount.toPlainString(),
                 txnDate = date.toString(), categoryId = categoryId, description = description, notes = notes, accountId = accountId, pending = true)))
             enqueue(id, "update", "transactions", changes, "Edit transaction", cur.version, base.toString())
         }
@@ -200,7 +215,7 @@ class LedgerRepository @Inject constructor(
                 val cardId = Remote.newId()
                 enqueue(cardId, "insert", "credit_cards", row("id" to cardId, "account_id" to id, "bank_name" to (a.institution ?: a.name),
                     "card_name" to a.name, "credit_limit" to (a.creditLimit ?: BigDecimal.ZERO), "statement_day" to (a.statementDay ?: 1),
-                    "payment_due_days" to a.paymentDueDays, "interest_rate_apr" to a.apr, "last4" to a.last4), "New card ${a.name}")
+                    "payment_due_days" to (a.paymentDueDays ?: 20), "interest_rate_apr" to a.apr, "last4" to a.last4), "New card ${a.name}")
             }
         }
         kick()
@@ -224,6 +239,44 @@ class LedgerRepository @Inject constructor(
             dao.upsertAccounts(listOf(cur.copy(archivedAt = at)))
             enqueue(id, "update", "accounts", row("archived_at" to at), if (archive) "Archive account" else "Restore account",
                 cur.version, row("archived_at" to cur.archivedAt).toString())
+        }
+        kick()
+    }
+
+    /**
+     * Removes an account that was added by mistake. Its transactions are deleted (transfers through
+     * the server so both legs go), bills / subscriptions / recurring rules that pointed at it are
+     * unlinked, a linked credit card is removed, and the account itself is soft-deleted.
+     */
+    suspend fun deleteAccount(id: String) {
+        val cur = dao.account(id) ?: return
+        val txns = dao.accountTransactions(id)
+        txns.filter { it.transferId != null }.distinctBy { it.transferId }.forEach { deleteTransaction(it.id) }
+        db.withTransaction {
+            txns.filter { it.transferId == null }.forEach { t ->
+                dao.deleteTransaction(t.id)
+                enqueue(t.id, "delete", "transactions", JsonObject(emptyMap()), "Delete transaction", t.version)
+            }
+            dao.deleteAccount(id)
+            enqueue(id, "update", "accounts", row("deleted_at" to java.time.Instant.now().toString()), "Delete account ${cur.name}",
+                cur.version, row("deleted_at" to null).toString())
+        }
+        // Links held elsewhere: best effort while online; a later edit of those items can fix the rest.
+        runCatching {
+            for (table in listOf("recurring_rules", "bills", "subscriptions")) {
+                remote.list<JsonObject>(table, "id,version") { eq("account_id", id) }.forEach { r ->
+                    val rid = (r["id"] as kotlinx.serialization.json.JsonPrimitive).content
+                    val ver = (r["version"] as kotlinx.serialization.json.JsonPrimitive).content.toInt()
+                    val values = if (table == "recurring_rules") row("account_id" to null, "auto_post" to false) else row("account_id" to null)
+                    runCatching { remote.update(table, rid, ver, values) }
+                }
+            }
+            remote.list<JsonObject>("credit_cards", "id,version") { eq("account_id", id) }.forEach { c ->
+                runCatching {
+                    remote.softDelete("credit_cards", (c["id"] as kotlinx.serialization.json.JsonPrimitive).content,
+                        (c["version"] as kotlinx.serialization.json.JsonPrimitive).content.toInt())
+                }
+            }
         }
         kick()
     }

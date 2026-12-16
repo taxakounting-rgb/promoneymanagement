@@ -69,8 +69,14 @@ class Remote @Inject constructor(val client: SupabaseClient) {
     suspend fun softDelete(table: String, id: String, version: Int) =
         update(table, id, version, buildJsonObject { put("deleted_at", Instant.now().toString()) })
 
-    suspend fun rpc(name: String, params: JsonObject = JsonObject(emptyMap())): JsonElement =
-        client.postgrest.rpc(name, params).decodeAs<JsonElement>()
+    /**
+     * Calls a database function. Functions that return nothing (void) answer with an empty body:
+     * that is success, not an error, so it comes back as JsonNull instead of failing to parse.
+     */
+    suspend fun rpc(name: String, params: JsonObject = JsonObject(emptyMap())): JsonElement {
+        val body = client.postgrest.rpc(name, params).data
+        return if (body.isBlank()) kotlinx.serialization.json.JsonNull else AppJson.parseToJsonElement(body)
+    }
 
     suspend inline fun <reified T : Any> rpcList(name: String, params: JsonObject = JsonObject(emptyMap())): List<T> =
         client.postgrest.rpc(name, params).decodeList<T>()

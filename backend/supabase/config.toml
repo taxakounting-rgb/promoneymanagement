@@ -39,6 +39,35 @@ enable_confirmations = false
 double_confirm_changes = true
 secure_password_change = true
 
+# ProMoney-branded auth emails (paste the same subject + HTML into Dashboard > Authentication > Emails
+# for the hosted project). Paths are relative to the workdir (`backend`).
+[auth.email.template.magic_link]      # used only by the optional "Verify email" banner
+subject = "Verify your ProMoney email"
+content_path = "./supabase/templates/magic_link.html"
+
+[auth.email.template.recovery]
+subject = "Reset your ProMoney password"
+content_path = "./supabase/templates/recovery.html"
+
+[auth.email.template.email_change]
+subject = "Confirm your new ProMoney email"
+content_path = "./supabase/templates/email_change.html"
+
+[auth.email.template.confirmation]    # unused while "Confirm email" is off; kept branded in case it is turned on
+subject = "Confirm your ProMoney account"
+content_path = "./supabase/templates/confirmation.html"
+
+# Sender shown as "ProMoney <no-reply@your-domain>" instead of "Supabase Auth" (hosted: Dashboard >
+# Authentication > Emails > SMTP Settings). The password comes from the environment, never from Git.
+# [auth.email.smtp]
+# enabled = true
+# host = "smtp.resend.com"
+# port = 465
+# user = "resend"
+# pass = "env(RESEND_API_KEY)"
+# admin_email = "no-reply@your-domain"
+# sender_name = "ProMoney"
+
 [auth.sms]
 enable_signup = false           # v3: no phone number / SMS OTP anywhere in signup
 

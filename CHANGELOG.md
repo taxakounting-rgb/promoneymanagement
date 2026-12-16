@@ -2,6 +2,156 @@
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased] — Android app (full feature set)
+### Added — Admin panel and Android app 0.9.0 (versionCode 20), database 2500
+- **Admin panel** (`apps/admin`, a separate Next.js site; deploy as a second Vercel project). Sign in with a ProMoney account that has admin access. Pages:
+  - **Dashboard:** users, sign-ups per day (30 days), active in 7 days, plans ending soon, blocked users, payments this month.
+  - **Users:** search and filters (blocked, email not confirmed, admins, deletion scheduled, plan ending, plan expired). On a user: rename, confirm email, send a password-reset email, set a new password (signs them out everywhere), sign out everywhere, give a plan with an end date, switch single features on or off for that user, record payments, see their financial data (only after typing a reason; every view is logged), block for 1/7/30 days or until unblocked, delete the account.
+  - **Plans:** create and edit plans (price, billing period, trial days), pick the default plan. **Features:** switch any of 19 features off for everyone, or choose which plans include it.
+  - **Subscriptions** and **Payments** (cash, bank transfer, JazzCash, Easypaisa, card, Google Play; totals by currency; card numbers are refused). A payment can put the user on its plan until the last paid day.
+  - **Announcements** for everyone, one plan or one user, with start and end dates. **App settings:** maintenance mode and message, sign-ups open, support email, minimum and latest app version. **Admins** (owner, admin, support) and an **Activity log** of every admin change.
+  - Security: only the public anon key is used, never the service-role key. Admin data lives in the `private` schema; every action goes through a `public.admin_*` function that checks the role and writes the log. Session cookie is httpOnly.
+- **Database:** migration `20261201002500_admin_console.sql` (schema version 2500): plans, features, per-user overrides, subscriptions, payments, announcements, settings, admins and audit log, plus `my_entitlements()`, `app_public_config()` and `mark_announcement_read()` for the apps. Bootstrap the first owner with `select private.grant_platform_admin('you@example.com', 'owner');`. 55 new pgTAP assertions.
+- **Android 0.9.0** follows the admin panel:
+  - A feature switched off for the user's plan shows "Not available on your plan" in Plan and More (with a lock icon) and does not open, also from notifications and links. Export only offers the file types the plan includes. App lock can only be turned on when the plan includes it (a lock already on keeps working).
+  - **Announcements** appear at the top of Home, with Dismiss (hidden on every phone).
+  - **Maintenance mode** shows a "We'll be right back" screen with the message and a Try again button.
+  - **More > profile card** shows the plan (and its end date).
+  - A **blocked** account is signed out with a note. **Sign-ups closed** says so on the sign-up screen.
+  - Read on app start and every minute while open, and cached for offline use. If nothing can be read, every feature stays on.
+  - Feature locks are applied by the app; the database does not refuse a switched-off feature's data. 4 new unit tests.
+### Added / Fixed — Android app 0.8.6 (versionCode 19), database 2400
+- **Sign up with an email that already has an account** now says "An account with this email already exists. Sign in instead." instead of "Something went wrong", however Supabase answers (`user_already_exists`, `email_exists`, or the stand-in user with no identities that it returns when "Confirm email" is on). When Supabase cannot send an email (SMTP settings), the app says "We could not send the email right now" instead of "Something went wrong".
+- **Lock screen: no Unlock button.** A PIN saved by an older version (length not known yet) is checked as soon as 6 digits are typed, or when typing pauses with 4 or 5 digits; a small spinner shows while it is checked. Every check counts as a try, as before.
+- **Emergency fund: Edit and Delete** in the top bar. Edit changes the months to cover and how monthly expenses are measured (3-month average, 6-month average or a manual amount); the target follows. Delete removes the fund and its history after confirmation (no money moves).
+- **Subscriptions show Payment history** (date, account, amount for the last year) instead of Price history.
+- **Goal screen:** the needless "Open" button on the goal card is gone; **Edit** moved to the top bar, so Add money and Withdraw fit on one line.
+- **Buttons stay on one line** everywhere two or three share a row (Record repayment, Convert to EMI, Edit budget…): the label shrinks a little instead of wrapping.
+- **Delete a credit card** from its screen (with confirmation): the card, its purchases, payments, statements and EMI plans are removed; bills and subscriptions charged to it are unlinked.
+- **Convert to EMI with no purchases** says "No purchases on this card yet" with an **Add purchase** button, instead of an empty picker.
+- **Data & privacy → Clear all data:** start fresh with the same account (type CLEAR to confirm). Accounts, transactions, transfers, budgets, cards, EMI plans, debts, goals, emergency fund, bills, subscriptions, reminders, committees, documents, receipt photos and exports are erased, with their audit copies and sync log; categories go back to the defaults; onboarding starts again. The sign-in, profile, settings and family groups stay (a family expense keeps its amount but loses the link to the erased entry). The user's other phones drop their copies on their next sync.
+  - Database: migration `20261201002400_clear_my_data.sql` (schema version 2400): `public.clear_my_data()`, `profiles.data_cleared_at`, and `sync_pull()` reports it. 17 new pgTAP assertions; the end-to-end walk clears data against the local server and checks a second phone catches up.
+- 4 new unit tests for the signup errors.
+
+### Added — branded auth emails (no app change)
+- ProMoney email templates in `backend/supabase/templates/` (verify email, reset password, change email, confirm signup), registered in `config.toml` and documented in `docs/setup.md` §1.2. The "Verify email" message no longer says "Your sign-in link".
+- The sender name ("ProMoney" instead of "Supabase Auth") comes from custom SMTP in the Supabase Dashboard (`docs/setup.md` §3); a commented `[auth.email.smtp]` sample reads the password from the environment.
+
+### Added / Changed — Android app 0.8.5 (versionCode 18), no server change
+- **Choose a 4- or 6-digit PIN.** Setting or changing the PIN is now a full screen with the app's keypad: pick 4 digits or 6 digits, type the PIN, then type it again. Each step moves on by itself after the last digit (no OK button). Security shows the length ("Change PIN (4 digits)").
+- **New lock screen** in the app's style: logo, "Welcome back", one dot per digit, round keys, fingerprint key beside 0 (when fingerprint unlock is on) and delete beside it.
+  - The app opens as soon as the last digit is typed: 4 digits for a 4-digit PIN, 6 for a 6-digit PIN. There is no OK key any more.
+  - A PIN saved by an older version has no known length: an **Unlock** button appears under the keypad once 4 digits are typed, and the length is remembered after the first correct entry.
+  - A wrong PIN shakes the dots, vibrates and shows how many tries are left.
+  - **Forgot PIN?** signs this phone out (after confirmation) so you can sign in with your password and set a new PIN.
+  - Checking the PIN runs off the main thread, so the keypad never freezes.
+
+### Fixed — Android app 0.8.4 (versionCode 17), database 2300 (no server change)
+- **A new account still showed the previous account's data.** Two gaps in 0.8.3:
+  - **Sign up** went straight to onboarding without checking whose data was on the phone. Signing up now always clears the phone first (data, settings, PIN).
+  - Data left by an older version records no owner. 0.8.3 kept it whenever a change was still waiting to be sent ("Cash · pending") and then recorded the new account as its owner. Now the server is asked whether the phone's accounts belong to the signed-in user; if they do not, everything is wiped, waiting changes included (they could never be sent under another account). If the server cannot be reached, nothing is synced until it can be checked.
+  - The owner recorded by 0.8.3 is not trusted: every phone is checked once again.
+  - Sync never runs before this check, so one account's waiting changes are never sent under another.
+- 4 new sync tests replace the unknown-owner test; the end-to-end walk now switches between two accounts on one phone against the local server.
+
+### Fixed — Android app 0.8.3 (versionCode 16), database 2300 (no server change)
+- **Another account no longer sees the previous account's data.** The phone's data now belongs to one account: when a different account signs in (or signs up) on the same phone, the previous account's data, settings and PIN are wiped first and the new account's data is downloaded. A sync that was still running when someone signed out can no longer write the old account's data back after the wipe. Screens' remembered figures are cleared at the same time.
+- **Signed out when the session ends anywhere:** if the account is deleted on another phone, or the session is revoked or expires, the app clears this phone and opens Login instead of showing the old figures.
+- **Delete account (30 days) signs you out** right away (sign in before the date to cancel). **Delete now** already signed out.
+- 3 new sync tests (account change wipes, unknown-owner data, wipe during a running sync).
+
+### Fixed — Android app 0.8.2 (versionCode 15), database 2300
+- **Deleting an account now erases everything.** Before, the login, profile and all records were removed, but the user's audit history (which keeps copies of every record they changed), their sync log and their files (receipt photos, documents, avatar, exports) stayed on the server.
+  - `private.erase_user()` removes those too; in other household members' history the user's id is cleared. Files are removed by the app through the Storage API (owners may now delete their own files), and by the server where the project allows it.
+  - **Delete account (30 days)** now really happens: when the user opens the app after the date the account is erased and the app opens Login; the daily job erases it too where scheduled jobs are set up.
+  - On the phone: local data, saved session, settings, app PIN, pending receipt photos and cached files are cleared.
+  - Database: migration `20261201002300_delete_account_everything.sql` (schema version 2300), 16 new pgTAP assertions.
+
+### Added / Fixed — Android app 0.8.1 (versionCode 14), database 2200
+- **Delete account now:** the account was deleted on the server but the app showed "Something went wrong" and stayed on Settings. Functions that return nothing answer with an empty body, which the app failed to read; that is now treated as success. After deleting, the saved session and this phone's data are always cleared and the app opens the Login page.
+- **Debts & loans:**
+  - **Edit debt** (top bar): name, type, email, due date and notes can always change; amount, start date, interest, months and account can change until the first payment (the schedule is rebuilt to match).
+  - **Delete debt** (with confirmation): its payments, charges, schedule and every entry it made in your accounts are removed.
+  - Tap a payment to **Edit** (correct amount, date, account) or **Delete** it; a settled debt becomes active again. Charges are listed and can be edited or deleted.
+  - New debts are saved in one server step. When an account is chosen, **Add this money to the account balance** (borrowed) or **Take this money out** (lent) records it in that account; editing or deleting the debt keeps it in step.
+  - **Write off** / **Mark as forgiven** and **Reopen**. The currency is picked from a list (a typed code that does not exist was refused with "Something went wrong").
+  - The installment schedule shows Paid, Partly paid, Overdue and Due from the payments made.
+  - Rule-breaking values (dates, rate above 100 %, months outside 1-480) now get a clear message instead of "Something went wrong".
+- **Committees:** **Edit** (name, organizer, installment, members, frequency, first round, your turn, notes). Undo of a round and Delete committee no longer show "Something went wrong" (same empty-answer fix). A round can be paid on any date from the day the committee was added, as the server allows. Currency is picked from a list.
+- **Payoff planner:** the monthly amount can be cleared and typed freely (it used to snap back), with quick buttons (Minimum, x1.25, x1.5, x2). Shows total owed, the payoff order, which plan saves the most interest, and debt-free month. Switch between currencies when you owe in more than one. A clear message when the amount is below the minimums or would take more than 50 years.
+- **Smoother start:** the sync and reminder jobs on opening the app run off the main thread and start 2 s after the first screen; the launch animation is shorter (1.2 s); the first screen waits at most 1.2 s for the onboarding check.
+- Database: migration `20261201002200_debts_manage.sql` (`create_debt`, `update_debt`, `delete_debt`, `delete_debt_payment`, `update_debt_payment`, `update_debt_charge`, `delete_debt_charge`, `update_committee`; schema version 2200), 30 new pgTAP assertions. `supabase-upgrade.sql` includes it.
+
+### Added / Fixed — Android app 0.8.0 (versionCode 13), database 2000
+- **Committees (BC / ROSCA):** new in Plan, next to EMI Plans.
+  - Add a committee with its installment, number of members, how often (weekly, every 2 weeks, monthly), first round date, your turn, and the organizer. A committee you joined earlier can be added mid-way: rounds you already paid and the pot (if already received) are recorded without moving money today.
+  - Committee page: pot, progress bar, your turn and its date, paid in so far, left to pay, and whether the committee owes you or you still owe. Every round shows Paid, Overdue, Due next or Upcoming.
+  - **Pay round** moves the installment from your bank, cash or wallet account into the committee's own account; **Received pot** moves the pot out of it. These are transfers, so income and expense figures stay correct, and the committee account's balance is your position. Any payment can be undone. **Mark completed**, **Reopen** and **Delete** (money goes back to the accounts it came from).
+  - Unpaid rounds and your pot date appear in the Financial calendar (new Committees filter), and a reminder comes 2 days before, the day before and on the due date.
+  - Database: migration `20261201002000_committees.sql` (tables `committees`, `committee_payments`, functions `create_committee`, `record_committee_payment`, `delete_committee_payment`, `delete_committee`), 22 new pgTAP assertions.
+- **Debts & loans "Something went wrong" fixed:** saving an interest-free debt sent no rate, which the database refuses; it now sends 0. Card edits and new credit-card accounts also send the default due days (20) and minimum payment (5 %) when left empty, for the same reason.
+- **Family code / server out of date:** errors that mean "this function or table is not on the server" now say **Your ProMoney server needs an update** with what to do, instead of "Something went wrong". Home shows a **Server update needed** card when the Supabase project is older than the app. New `backend/supabase/setup/supabase-upgrade.sql` brings an existing project up to date in one paste (all its migrations are safe to run again; `20261201001900_household_join_codes.sql` was made re-runnable). The Family code window has **Try again**.
+- **Smoother start:**
+  - The first screen no longer waits for device registration, and waits for the onboarding check at most 1.5 s.
+  - Sync and page loading run off the main thread.
+  - Background jobs are scheduled off the main thread, and the "app opened" reminder check starts 10 s later.
+  - Home's first sync waits until the first frames are drawn.
+  - The launch animation is shorter (1.6 s).
+
+### Changed — Android app 0.7.2 (versionCode 12)
+- **No gap above the bottom bar:** on Home, Stats, Plan and More the space of the phone's own navigation bar was left twice (once by the bottom bar, once by the page), which showed as an empty band above the bar whose height changed from phone to phone (small with gesture navigation, large with 3-button navigation). The page now ends right at the bar on every phone, and the extra empty space at the end of these pages is smaller.
+
+### Changed — Android app 0.7.1 (versionCode 11)
+- **Fixed "The server refused this change (account_amount_mismatch)":** editing a transaction's amount now also sends the account-side amount, so the server accepts it. Edits already stuck with this error are repaired and sent again automatically on the next sync. In Review changes, a refused change now reads "This change could not be saved" with **Try again** / **Undo my change**.
+- **Bills:** new **Edit bill** (name, type, amount, Pay from, category, how often, next due date) and **Delete bill** (with confirmation). The amount can be changed any time, or left empty when it changes every month. **Mark paid** moves the bill to its next due date (next month for a monthly bill) and says when that is.
+- **Subscriptions:** new **Edit** (name, price, how often, next renewal, Charged to) and **Delete**.
+- **Delete account:** an account added by mistake can be deleted from its page (with confirmation). Its transactions go with it (both sides of a transfer), and bills / subscriptions charged to it are unlinked. Archive is still there to keep the history.
+- **Budgets:** **Edit** is now in the top bar and next to Archive / Delete on the budget page (name, overall limit, rollover, alert levels; category limits are edited by tapping them).
+- **Financial calendar:**
+  - Month summary: money going out and coming in, bills left to pay, overdue total and the next payment.
+  - Filters: All, Bills, Subscriptions, Income, Cards, Loans and EMI.
+  - Month / Week / List views; swipe the month to change it; **Today** button.
+  - Day cells show red (to pay), green (income) and overdue dots, with a legend.
+  - Each event shows "Due today", "in 3 days" or "Overdue", and bills / subscriptions have a **Paid** button that records the payment and moves to the next due date.
+- **Faster pages:**
+  - A page you opened before shows its last figures at once (even when opened fresh) and refreshes quietly; this memory is cleared on sign-out.
+  - Server reads that waited for each other now run together: bills and subscriptions lists (one read for all schedules instead of one per item), budgets, savings goals, insights, calendar (loans and EMI schedules), security and data pages.
+  - Screen and card entrance animations are shorter.
+- **Cleanup:** removed the old "P" logo files (`shared/design-assets/logo-512.png`, `logo.svg`) that nothing used, and unused code (old e-mail invitation helpers, AI opt-in setter, an unused cash-flow call and others).
+
+### Changed — Android app 0.7.0 (versionCode 10)
+- **Bills and subscriptions are recorded automatically:**
+  - On the due date the amount is added as an expense from the chosen account ("Pay from" on a bill, "Charged to" on a subscription). The app does this when it opens and in the daily background check; each due date has a fixed id, so two phones or a retry can never record it twice.
+  - **Mark paid** records it in one tap when the amount and account are set, and moves the next due date on.
+  - A paused bill starts again from today when it is turned back on (past dates are not back-filled).
+- **Bill and subscription reminders:** one notification a day from 7 days before the due date, then "due tomorrow" and "due today", then up to 3 days overdue.
+- **Edits apply at once:** editing a transaction on this phone no longer shows "1 change needs your decision (edited on two devices)". Your latest edit is saved to the server automatically (it retries with the server's latest version). The Home banner now only appears when a change truly could not be saved.
+- **New transaction:** Expense / Income / **Transfer** again. Transfer (including card payment, to savings and cash withdrawal) is filled in on the same screen.
+- **Bottom bar:** the "+" is raised a little above the bar again, centred exactly over the middle slot with a ring in the bar colour, on every screen width.
+- **Statistics:** tap or slide on the chart to pick a day (Weekly), a week (Monthly) or a month (Yearly). A card shows that period's income, expenses and net, and its transactions.
+- **PDF statements:** always A4 portrait. Wide tables use a slightly smaller font and wrap. The header title, column headings, summary boxes and footer are fitted inside the page margins, so nothing is cut at the left or right.
+- **Smart insights work from your own records and are accurate:**
+  - New "*Month* so far" summary (income, spending, what you kept and the share of income, biggest spending category).
+  - New "payments due this week" (only unpaid bills, subscriptions and loan instalments).
+  - Category trends now compare like with like: day 1 to today of this month against the same days of last month (before, a few days of this month were compared with the whole of last month).
+  - The cash-flow warning uses the same calendar as reminders, so bills already paid, paused or cancelled are not counted, and expected income is counted as money in.
+  - Subscriptions count only active and trial ones. All amounts are formatted (PKR 12,500.00), not raw numbers.
+  - Insights now come first; the health score follows.
+- **AI monthly summary removed:** it needed a server function that was never deployed. The new monthly summary is worked out on the phone; nothing is sent anywhere.
+- **Security:** "Last synced" under Sign out is removed. Revoking a device removes it from the list immediately; revoked devices and sessions are no longer listed.
+- **About:** the open-source libraries section is removed.
+- **Screenshots are allowed** (the screen-capture block is removed).
+- **Error messages:** pop-up messages show a readable sentence instead of a code such as "Failed: generic".
+
+### Added — Android app 0.7.0
+- **Family sharing, rebuilt:**
+  - **Get code** (admins): a 6-digit code valid for 24 hours, shown large with **Share on WhatsApp** (WhatsApp or WhatsApp Business, otherwise the share sheet), **Share**, **Copy** and **New code** (the old code stops working). The email invitation is replaced by the code.
+  - **Join with code:** a 6-digit number pad entry. Wrong or expired codes show a clear message; 10 wrong tries in an hour are blocked.
+  - **Who owes whom:** balances per member and currency, settled in the fewest payments. **Settle up** records that you paid someone back.
+  - Shared expenses: split equally (the leftover paisa goes to the payer) or pooled (household total only). Each entry shows who paid. The person who added it, or an admin, can delete it.
+  - Members: names with "(you)" and roles. Admins can change a role or remove a member. Anyone can leave a household. Admins can rename it.
+  - Backend: migration `20261201001900_household_join_codes.sql` adds `household_join_codes` (admin-only, one live code per household), rate-limited `join_household_with_code()`, `add_shared_expense()`, `household_balances()`, `settle_household_debt()`, and member display names. New pgTAP file `100_household_join_codes.test.sql` (20/20); all 11 files pass. **Run this migration (or the regenerated `setup/supabase-setup.sql`) on the hosted Supabase project before using family codes.**
+- Tests: `FamilyMathTest` (4) for settle-up; a Statistics test for chart period dates. Totals: `core` 46/46, app 13/13.
+
 ### Fixed — Android app 0.6.1 (versionCode 9)
 - **PDF export:**
   - Word wrapping cannot loop on a very narrow column.

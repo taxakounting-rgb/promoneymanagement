@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.background
 import com.promoney.app.R
 import com.promoney.app.ui.theme.LocalFinanceColors
@@ -39,6 +40,8 @@ fun errorText(code: String): Int = when (code) {
     "invalid_email" -> R.string.error_invalid_email
     "weak_password" -> R.string.error_weak_password
     "user_exists" -> R.string.error_user_exists
+    "signups_closed" -> R.string.error_signups_closed
+    "email_send_failed" -> R.string.error_email_send_failed
     "invalid_credentials" -> R.string.error_invalid_credentials
     "rate_limited" -> R.string.error_rate_limited
     "required" -> R.string.error_required
@@ -71,6 +74,7 @@ fun errorText(code: String): Int = when (code) {
     "invitation_email_mismatch" -> R.string.error_invitation_email_mismatch
     "invitation_expired" -> R.string.error_invitation_expired
     "invitation_not_found" -> R.string.error_invitation_not_found
+    "join_code_invalid" -> R.string.error_join_code_invalid
     "last_admin_cannot_leave" -> R.string.error_last_admin_cannot_leave
     "not_authenticated" -> R.string.error_not_authenticated
     "onboarding_account_type_not_allowed" -> R.string.error_onboarding_account_type_not_allowed
@@ -100,6 +104,21 @@ fun errorText(code: String): Int = when (code) {
     "file_too_large" -> R.string.error_file_too_large
     "already_matches" -> R.string.error_already_matches
     "not_found" -> R.string.error_not_found
+    "server_update_needed" -> R.string.error_server_update_needed
+    "code_generation_failed" -> R.string.error_code_generation_failed
+    "committee_not_found" -> R.string.error_committee_not_found
+    "committee_not_active" -> R.string.error_committee_not_active
+    "invalid_committee" -> R.string.error_invalid_committee
+    "committee_currency_mismatch" -> R.string.error_committee_currency_mismatch
+    "committee_round_already_paid" -> R.string.error_committee_round_already_paid
+    "committee_payout_already_received" -> R.string.error_committee_payout_already_received
+    "committee_date_before_start" -> R.string.error_committee_date_before_start
+    "committee_payment_not_found" -> R.string.error_committee_payment_not_found
+    "invalid_debt" -> R.string.error_invalid_debt
+    "debt_charge_paid" -> R.string.error_debt_charge_paid
+    "debt_payment_not_found" -> R.string.error_debt_payment_not_found
+    "debt_charge_not_found" -> R.string.error_debt_charge_not_found
+    "invalid_input" -> R.string.error_invalid_input
     else -> R.string.error_generic
 }
 
@@ -144,8 +163,29 @@ fun FormScaffold(content: @Composable () -> Unit) {
 
 @Composable
 fun PrimaryButton(text: String, loading: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier.fillMaxWidth()) {
-    Button(onClick = onClick, enabled = !loading, modifier = modifier.heightIn(min = 48.dp)) {
+    Button(onClick = onClick, enabled = !loading, modifier = modifier.heightIn(min = 48.dp), contentPadding = ButtonPadding) {
         if (loading) CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.heightIn(max = 20.dp).widthIn(max = 20.dp))
-        else Text(text)
+        else OneLine(text)
+    }
+}
+
+/** Button padding that leaves room for a label when two or three buttons share a row. */
+val ButtonPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+
+/** A button label that always stays on one line: the text shrinks a little instead of wrapping. */
+@Composable
+fun OneLine(text: String, color: androidx.compose.ui.graphics.Color = androidx.compose.material3.LocalContentColor.current) {
+    val style = androidx.compose.material3.LocalTextStyle.current
+    androidx.compose.foundation.text.BasicText(
+        text, style = style.copy(color = color), maxLines = 1,
+        autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = style.fontSize, stepSize = 0.5.sp),
+    )
+}
+
+/** Outlined button for a row of actions; its label stays on one line. */
+@Composable
+fun RowButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, color: androidx.compose.ui.graphics.Color? = null) {
+    androidx.compose.material3.OutlinedButton(onClick = onClick, modifier = modifier.heightIn(min = 48.dp), enabled = enabled, contentPadding = ButtonPadding) {
+        OneLine(text, color ?: androidx.compose.material3.LocalContentColor.current)
     }
 }

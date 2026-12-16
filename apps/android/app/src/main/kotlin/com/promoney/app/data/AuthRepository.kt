@@ -25,13 +25,30 @@ class AuthRepository @Inject constructor(
      * confirmation (misconfiguration, surfaced to the user).
      */
     suspend fun signUp(name: String, email: String, password: String): Boolean {
-        supabase.auth.signUpWith(Email, redirectUrl = REDIRECT_VERIFY) {
-            this.email = email
-            this.password = password
-            data = buildJsonObject { put("display_name", name) }   // read by on_auth_user_created
+        if (!signupsOpen()) throw IllegalArgumentException("signups_closed")
+        val user = try {
+            supabase.auth.signUpWith(Email, redirectUrl = REDIRECT_VERIFY) {
+                this.email = email
+                this.password = password
+                data = buildJsonObject { put("display_name", name) }   // read by on_auth_user_created
+            }
+        } catch (t: io.github.jan.supabase.exceptions.RestException) {
+            // Closed in the admin panel after the check above: Supabase only says "Database error saving new user".
+            if (ErrorCodes.from(t) != "user_exists" && !signupsOpen()) throw IllegalArgumentException("signups_closed")
+            throw t
         }
-        return supabase.auth.currentSessionOrNull() != null
+        val hasSession = supabase.auth.currentSessionOrNull() != null
+        // With "Confirm email" on, Supabase answers an existing email with a stand-in user that has no identities.
+        if (!hasSession && user != null && user.identities?.isEmpty() == true) throw IllegalArgumentException("user_exists")
+        return hasSession
     }
+
+    /** The admin panel can close sign-ups; unknown (offline, older server) counts as open. */
+    private suspend fun signupsOpen(): Boolean = runCatching {
+        val cfg = supabase.postgrest.rpc("app_public_config").data
+        (com.promoney.app.data.remote.AppJson.parseToJsonElement(cfg) as? kotlinx.serialization.json.JsonObject)
+            ?.get("signups_open")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content } != "false"
+    }.getOrDefault(true)
 
     suspend fun signIn(email: String, password: String) {
         supabase.auth.signInWith(Email) {
@@ -66,7 +83,9 @@ class AuthRepository @Inject constructor(
     /** Signs out and wipes the local cache + outbox (unsynced changes are lost — the UI warns first). */
     suspend fun signOut() {
         runCatching { supabase.auth.signOut() }
-        sync.wipe()
+        // If the server call failed (offline, or the account was just deleted) the saved session must still go.
+        runCatching { supabase.auth.clearSession() }
+        runCatching { sync.wipe() }
     }
 
     /** 10th wrong PIN: revoke this device's session and wipe local data (D-02). */

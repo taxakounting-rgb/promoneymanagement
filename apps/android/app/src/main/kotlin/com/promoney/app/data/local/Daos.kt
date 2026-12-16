@@ -30,6 +30,8 @@ interface LedgerDao {
     @Query("SELECT * FROM transactions WHERE txnDate BETWEEN :from AND :to ORDER BY txnDate DESC, createdAt DESC, id DESC")
     fun observeTransactions(from: String, to: String): Flow<List<TxnEntity>>
 
+    @Query("SELECT * FROM transactions WHERE accountId = :accountId") suspend fun accountTransactions(accountId: String): List<TxnEntity>
+
     @Query("SELECT * FROM transactions WHERE accountId = :accountId ORDER BY txnDate DESC, createdAt DESC, id DESC LIMIT :limit")
     fun observeAccountTransactions(accountId: String, limit: Int = 500): Flow<List<TxnEntity>>
 
@@ -65,7 +67,12 @@ interface OutboxDao {
     @Upsert suspend fun upsert(e: OutboxEntity)
     @Query("DELETE FROM outbox WHERE entryId = :id") suspend fun delete(id: String)
     @Query("UPDATE outbox SET state = 'PENDING' WHERE state = 'IN_FLIGHT'") suspend fun resetInFlight()
+    /** Edits parked by older versions ("needs your decision") go out again: your latest edit wins. */
+    @Query("UPDATE outbox SET state = 'PENDING', attempts = 0, nextAttemptAt = 0, errorCode = NULL WHERE state = 'PARKED' AND op IN ('update','delete') AND (errorCode LIKE 'financial_field_conflict%' OR errorCode = 'version_conflict')")
+    suspend fun unparkConflicts()
     @Query("SELECT * FROM outbox WHERE entryId = :id") suspend fun get(id: String): OutboxEntity?
+    @Query("SELECT * FROM outbox WHERE state IN ('REJECTED','PARKED') AND errorCode = :code")
+    suspend fun stuckWith(code: String): List<OutboxEntity>
 }
 
 @Dao

@@ -1,5 +1,6 @@
 package com.promoney.app.ui.plan
 
+import com.promoney.app.data.parMap
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,6 +42,7 @@ import com.promoney.app.ui.components.LocalToaster
 import com.promoney.app.ui.components.MoneyText
 import com.promoney.app.ui.components.Picker
 import com.promoney.app.ui.components.PrimaryButton
+import com.promoney.app.ui.components.RowButton
 import com.promoney.app.ui.components.Progress
 import com.promoney.app.ui.components.ScreenScaffold
 import com.promoney.app.ui.components.SectionCard
@@ -71,7 +73,7 @@ data class GoalProgress(val goal: SavingsGoalDto, val saved: BigDecimal, val con
 @Composable
 fun SavingsScreen(back: () -> Unit, go: (String) -> Unit) {
     val r = repos()
-    val data = rememberLoad { r.planning.goals().filter { it.goalType != "emergency" }.map { g -> val cs = r.planning.contributions(g.id); GoalProgress(g, r.planning.goalBalance(g, cs), cs) } }
+    val data = rememberLoad { r.planning.goals().filter { it.goalType != "emergency" }.parMap { g -> val cs = r.planning.contributions(g.id); GoalProgress(g, r.planning.goalBalance(g, cs), cs) } }
     val toast = LocalToaster.current
     var showArchived by rememberSaveable { mutableStateOf(false) }
     ScreenScaffold("Savings goals", onBack = back, onAdd = { go(R.SAVINGS_NEW) }, addLabel = "New goal") { pad ->
@@ -95,8 +97,8 @@ fun SavingsScreen(back: () -> Unit, go: (String) -> Unit) {
 }
 
 @Composable
-private fun GoalCard(p: GoalProgress, open: () -> Unit) {
-    SectionCard(p.goal.name, trailing = { TextButton(onClick = open) { Text("Open") } }) {
+private fun GoalCard(p: GoalProgress, open: (() -> Unit)?) {
+    SectionCard(p.goal.name, trailing = if (open != null) { { TextButton(onClick = open) { Text("Open") } } } else null) {
         Row { MoneyText(p.saved, p.goal.currencyCode); Text("  of  "); MoneyText(p.goal.targetAmount, p.goal.currencyCode) }
         Progress(p.pct.toFloat() / 100f, if (p.pct >= BigDecimal(100)) LocalFinanceColors.current.income else LocalFinanceColors.current.brand, "${p.pct}% saved")
         Text("${p.pct.toPlainString()}% · " + (p.daysLeft?.let { if (it >= 0) "$it days left" else "target date passed" } ?: "no target date"), style = MaterialTheme.typography.bodySmall)
@@ -110,10 +112,10 @@ fun SavingsDetailScreen(id: String, back: () -> Unit) {
     val data = rememberLoad(id) { val g = r.planning.goal(id) ?: throw IllegalArgumentException("not_found"); val cs = r.planning.contributions(id); GoalProgress(g, r.planning.goalBalance(g, cs), cs) }
     var move by remember { mutableStateOf<String?>(null) }
     var edit by remember { mutableStateOf(false) }
-    ScreenScaffold("Goal", onBack = back) { pad ->
+    ScreenScaffold("Goal", onBack = back, actions = { if (data.state is com.promoney.app.data.Load.Ready<*>) TextButton(onClick = { edit = true }) { Text("Edit") } }) { pad ->
         LoadContent(data.state, data.refresh, pad, data.refreshing) { p ->
             ListBody {
-                item { GoalCard(p) {} }
+                item { GoalCard(p, null) }
                 item {
                     SectionCard("Plan") {
                         KeyMoney("Remaining", (p.goal.targetAmount - p.saved).max(BigDecimal.ZERO), p.goal.currencyCode)
@@ -126,8 +128,7 @@ fun SavingsDetailScreen(id: String, back: () -> Unit) {
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PrimaryButton("Add money", false, { move = "contribution" }, Modifier.weight(1f))
-                        OutlinedButton(onClick = { move = "withdrawal" }, modifier = Modifier.weight(1f)) { Text("Withdraw") }
-                        OutlinedButton(onClick = { edit = true }, modifier = Modifier.weight(1f)) { Text("Edit") }
+                        RowButton("Withdraw", { move = "withdrawal" }, Modifier.weight(1f))
                     }
                 }
                 item { Text("History", style = MaterialTheme.typography.titleMedium) }
@@ -258,7 +259,15 @@ fun EmergencyFundScreen(back: () -> Unit) {
     var opening by rememberSaveable { mutableStateOf("") }
     var move by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    ScreenScaffold("Emergency fund", onBack = back) { pad ->
+    var editFund by remember { mutableStateOf(false) }
+    var deleteFund by remember { mutableStateOf(false) }
+    val hasFund = (data.state as? com.promoney.app.data.Load.Ready)?.value?.first != null
+    ScreenScaffold("Emergency fund", onBack = back, actions = {
+        if (hasFund) {
+            TextButton(onClick = { editFund = true }) { Text("Edit") }
+            TextButton(onClick = { deleteFund = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+        }
+    }) { pad ->
         LoadContent(data.state, data.refresh, pad, data.refreshing) { (ef, balance, avgs) ->
             ListBody {
                 if (ef == null) {
@@ -300,7 +309,7 @@ fun EmergencyFundScreen(back: () -> Unit) {
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PrimaryButton("Add money", false, { move = "contribution" }, Modifier.weight(1f))
-                        OutlinedButton(onClick = { move = "withdrawal" }, modifier = Modifier.weight(1f)) { Text("Use funds") }
+                        RowButton("Use funds", { move = "withdrawal" }, Modifier.weight(1f))
                     }
                 }
                 move?.let { kind -> item {
@@ -309,7 +318,49 @@ fun EmergencyFundScreen(back: () -> Unit) {
                         r.write({ toast(if (it == null) "Saved" else "Failed: $it"); data.refresh() }) { r.planning.contribute(goal.id, kind, amt, date, notes) }
                     }
                 } }
+                if (editFund) item {
+                    EditEmergencyFundDialog(fund, goal.currencyCode, avgs, r.ledger.minorUnits(goal.currencyCode), { editFund = false }) { m, b, manualExp, target ->
+                        editFund = false
+                        r.write({ toast(if (it == null) "Emergency fund updated" else "Failed: $it"); data.refresh() }) {
+                            r.planning.updateEmergencyFund(fund, goal, m, b, manualExp, target)
+                        }
+                    }
+                }
+                if (deleteFund) item {
+                    AlertDialog(onDismissRequest = { deleteFund = false }, title = { Text("Delete emergency fund?") },
+                        text = { Text("The fund and its history are removed. No money moves: amounts you set aside stay wherever you keep them. You can set up a new fund at any time.") },
+                        confirmButton = { TextButton(onClick = {
+                            deleteFund = false
+                            r.write({ toast(if (it == null) "Emergency fund deleted" else "Failed: $it"); data.refresh() }) { r.planning.deleteEmergencyFund(fund, goal) }
+                        }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+                        dismissButton = { TextButton(onClick = { deleteFund = false }) { Text("Cancel") } })
+                }
             }
         }
     }
+}
+
+@Composable
+private fun EditEmergencyFundDialog(
+    fund: com.promoney.app.data.remote.EmergencyFundDto, currency: String, avgs: Pair<BigDecimal, BigDecimal>, minor: Int,
+    dismiss: () -> Unit, save: (BigDecimal, String, BigDecimal?, BigDecimal) -> Unit,
+) {
+    var months by remember { mutableStateOf((fund.targetMonths ?: BigDecimal(6)).stripTrailingZeros().toPlainString()) }
+    var basis by remember { mutableStateOf(fund.expenseBasis) }
+    var manual by remember { mutableStateOf(com.promoney.app.ui.components.editAmount(fund.manualMonthlyExpense)) }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(onDismissRequest = dismiss, title = { Text("Edit emergency fund") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextInput(months, { months = it }, "Months to cover (1 to 24)", keyboard = KeyboardType.Decimal)
+            Chips(listOf("avg_3m", "avg_6m", "manual"), basis, { mapOf("avg_3m" to "3-month avg", "avg_6m" to "6-month avg", "manual" to "Manual")[it]!! }) { basis = it }
+            if (basis == "manual") AmountField(manual, { manual = it }, currency, "Monthly expenses", minorUnits = minor)
+            ErrorMessage(error)
+        }
+    }, confirmButton = { TextButton(onClick = {
+        val m = months.toBigDecimalOrNull()?.takeIf { it >= BigDecimal.ONE && it <= BigDecimal(24) && it.scale() <= 1 }
+            ?: run { error = "invalid_amount"; return@TextButton }
+        val manualExp = if (basis == "manual") parseAmount(manual, minor).first ?: run { error = "invalid_amount"; return@TextButton } else null
+        val base = when (basis) { "avg_6m" -> avgs.second; "manual" -> manualExp!!; else -> avgs.first }
+        save(m, basis, manualExp, base.multiply(m).setScale(minor, RoundingMode.HALF_EVEN).max(BigDecimal.ONE))
+    }) { Text("Save") } }, dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
 }

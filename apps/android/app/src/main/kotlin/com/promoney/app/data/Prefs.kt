@@ -21,8 +21,8 @@ private val Context.store by preferencesDataStore("promoney_prefs")
 class Prefs @Inject constructor(@ApplicationContext private val context: Context) {
     /** v3: every notification type is OFF until the user turns it on. */
     enum class NotificationType(val key: String, val label: String) {
-        BILL_7D("bill_7d", "Bill due in 7 days"),
-        BILL_1D("bill_1d", "Bill due tomorrow"),
+        BILL_7D("bill_7d", "Bill reminders (daily, 7 to 2 days before)"),
+        BILL_1D("bill_1d", "Bill due tomorrow and today"),
         BILL_OVERDUE("bill_overdue", "Bill overdue"),
         BUDGET("budget", "Budget reached 80% / 100%"),
         CARD_DUE("card_due", "Credit card payment due"),
@@ -61,7 +61,6 @@ class Prefs @Inject constructor(@ApplicationContext private val context: Context
 
     /** Colour palette id (core Palettes). Only "midnight" exists now; older saved ids fall back to it. */
     val paletteFlow: Flow<String> = context.store.data.map { it[palette] ?: com.promoney.core.theme.Palettes.DEFAULT }
-    suspend fun setPalette(v: String) = context.store.edit { it[palette] = v }
 
     val animationsFlow: Flow<Boolean> = context.store.data.map { it[animations] ?: true }
     suspend fun setAnimations(v: Boolean) = context.store.edit { it[animations] = v }

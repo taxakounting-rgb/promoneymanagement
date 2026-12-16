@@ -65,7 +65,7 @@ fun BrandSplash(dark: Boolean, motion: Boolean, onDone: () -> Unit) {
     val total = 3500f
     val time = remember { Animatable(if (motion) 0f else total) }
     LaunchedEffect(Unit) {
-        if (motion) time.animateTo(total, tween(2200, easing = LinearEasing)) else kotlinx.coroutines.delay(400)   // design timeline (3.5 s) played in 2.2 s
+        if (motion) time.animateTo(total, tween(1200, easing = LinearEasing)) else kotlinx.coroutines.delay(200)   // design timeline (3.5 s) played in 1.2 s
         onDone()
     }
     val t = time.value

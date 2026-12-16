@@ -73,7 +73,7 @@ object Exporter {
     }
 
     /**
-     * Bank-statement style A4 PDF (landscape when a table has 7+ columns):
+     * Bank-statement style A4 portrait PDF (tables with 7+ columns use a slightly smaller font):
      *  - every page: a ProMoney header band (logo, document title, generation time) and a footer
      *    (disclaimer, "Developed by AuraXperts", "Page X of Y");
      *  - each table: title and record count, a shaded column header repeated on every page,
@@ -92,16 +92,18 @@ object Exporter {
 
     /** Draws the PDF pages onto canvases from [start] (also used to preview pages as images). */
     internal fun drawStatement(c: Context, tables: List<Table>, start: (page: Int, w: Int, h: Int) -> android.graphics.Canvas, end: () -> Unit) {
-        val landscape = tables.any { it.header.size >= 7 }
-        val w = if (landscape) 842 else 595
-        val h = if (landscape) 595 else 842
-        val m = 32f
+        // Always A4 portrait (595 x 842 pt), like a bank statement; wide tables get a smaller font and wrap.
+        val w = 595
+        val h = 842
+        val m = 34f
+        val dense = tables.any { it.header.size >= 7 }
+        val cellSize = if (dense) 7f else 7.6f
         val sans = Typeface.create("sans-serif", Typeface.NORMAL)
         val bold = Typeface.create("sans-serif", Typeface.BOLD)
         fun paint(size: Float, tf: Typeface, color: Long) = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = size; typeface = tf; this.color = color.toInt() }
-        val cellP = paint(7.6f, sans, 0xFF1F2937).apply { fontFeatureSettings = "tnum" }
-        val negP = paint(7.6f, sans, 0xFFB42318).apply { fontFeatureSettings = "tnum" }
-        val headP = paint(7.6f, bold, 0xFF0B1B4D)
+        val cellP = paint(cellSize, sans, 0xFF1F2937).apply { fontFeatureSettings = "tnum" }
+        val negP = paint(cellSize, sans, 0xFFB42318).apply { fontFeatureSettings = "tnum" }
+        val headP = paint(cellSize, bold, 0xFF0B1B4D)
         val titleP = paint(12.5f, bold, 0xFF0B1B4D)
         val metaP = paint(7.6f, sans, 0xFF6B7280)
         val footP = paint(7f, sans, 0xFF6B7280)
@@ -118,6 +120,14 @@ object Exporter {
         val bandH = 62f
         val bottom = h - 44f
 
+        /** Shortens [text] with an ellipsis so it fits [maxW]; never draws past the page edge. */
+        fun fit(text: String, p: Paint, maxW: Float): String {
+            if (p.measureText(text) <= maxW) return text
+            var n = text.length
+            while (n > 1 && p.measureText(text, 0, n) + p.measureText("…") > maxW) n--
+            return text.take(n).trimEnd() + "…"
+        }
+
         fun drawHeader(cv: android.graphics.Canvas) {
             val band = Paint().apply {
                 shader = android.graphics.LinearGradient(0f, 0f, w.toFloat(), bandH, 0xFF00188D.toInt(), 0xFF0144EF.toInt(), android.graphics.Shader.TileMode.CLAMP)
@@ -127,18 +137,22 @@ object Exporter {
             if (logo != null) { cv.drawBitmap(logo, null, android.graphics.RectF(m, 15f, m + 32f, 47f), Paint(Paint.FILTER_BITMAP_FLAG)); x += 42f }
             cv.drawText("ProMoney", x, 31f, white)
             cv.drawText("Money management statement", x, 45f, whiteSmall)
-            val tw = whiteTitle.measureText(docTitle)
-            cv.drawText(docTitle, w - m - tw, 30f, whiteTitle)
-            val gw = whiteSmall.measureText("Generated $generated")
-            cv.drawText("Generated $generated", w - m - gw, 45f, whiteSmall)
+            // Right block: kept inside the margin and clear of the brand on the left.
+            val leftEnd = x + maxOf(white.measureText("ProMoney"), whiteSmall.measureText("Money management statement")) + 18f
+            val room = (w - m) - leftEnd
+            val title = fit(docTitle, whiteTitle, room)
+            cv.drawText(title, w - m - whiteTitle.measureText(title), 30f, whiteTitle)
+            val gen = fit("Generated $generated", whiteSmall, room)
+            cv.drawText(gen, w - m - whiteSmall.measureText(gen), 45f, whiteSmall)
         }
 
         fun drawFooter(cv: android.graphics.Canvas, page: Int, total: Int) {
             cv.drawLine(m, h - 34f, w - m, h - 34f, rule)
-            cv.drawText("Generated from the records you entered in ProMoney. This is not a bank-issued statement.", m, h - 22f, footP)
-            cv.drawText("Developed by AuraXperts", m, h - 12f, footBoldP)
             val pg = "Page $page of $total"
-            cv.drawText(pg, w - m - footBoldP.measureText(pg), h - 22f, footBoldP)
+            val pgW = footBoldP.measureText(pg)
+            cv.drawText(fit("Generated from the records you entered in ProMoney. This is not a bank-issued statement.", footP, w - 2 * m - pgW - 12f), m, h - 22f, footP)
+            cv.drawText("Developed by AuraXperts", m, h - 12f, footBoldP)
+            cv.drawText(pg, w - m - pgW, h - 22f, footBoldP)
         }
 
         val isoDate = Regex("""\d{4}-\d{2}-\d{2}""")
@@ -236,7 +250,8 @@ object Exporter {
                 val rowH = 18f
                 cv?.drawRect(m, y, m + avail, y + rowH, headFill)
                 var x = m
-                l.table.header.forEachIndexed { i, label ->
+                l.table.header.forEachIndexed { i, full ->
+                    val label = fit(full, headP, l.widths[i] - 2 * padH)
                     val tx = if (l.right[i]) x + l.widths[i] - padH - headP.measureText(label) else x + padH
                     cv?.drawText(label, tx, y + 12f, headP)
                     x += l.widths[i]
@@ -246,9 +261,10 @@ object Exporter {
             newPage()
             for (l in laid) {
                 if (y + 70f > bottom) newPage()
-                cv?.drawText(l.table.title, m, y + 10f, titleP)
                 val count = "${l.table.rows.size} record" + if (l.table.rows.size == 1) "" else "s"
-                cv?.drawText(count, m + avail - metaP.measureText(count), y + 10f, metaP)
+                val countW = metaP.measureText(count)
+                cv?.drawText(fit(l.table.title, titleP, avail - countW - 12f), m, y + 10f, titleP)
+                cv?.drawText(count, m + avail - countW, y + 10f, metaP)
                 y += 20f
                 // Statement summary: money in / money out / net, when the table has one amount column in one currency.
                 summary(l.table)?.let { (cur, inflow, outflow) ->
@@ -257,8 +273,8 @@ object Exporter {
                         val x0 = m + i * (boxW + 8f)
                         cv?.drawRoundRect(android.graphics.RectF(x0, y, x0 + boxW, y + 34f), 6f, 6f, headFill)
                         cv?.drawText(label, x0 + 10f, y + 13f, metaP)
-                        val txt = "$cur " + pretty(v)
-                        cv?.drawText(txt, x0 + 10f, y + 27f, if (v.signum() < 0) negBold else amountBold)
+                        val p = if (v.signum() < 0) negBold else amountBold
+                        cv?.drawText(fit("$cur " + pretty(v), p, boxW - 16f), x0 + 10f, y + 27f, p)
                     }
                     y += 46f
                 }

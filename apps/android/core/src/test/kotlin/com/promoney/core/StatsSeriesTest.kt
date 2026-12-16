@@ -36,6 +36,17 @@ class StatsSeriesTest {
         assertEquals(BigDecimal("12000.00"), y.totalIncome)   // 2025 row excluded
     }
 
+    @Test fun `each bucket knows its dates so a tapped point can list its transactions`() {
+        val w = StatsSeries.build(Period.WEEK, today, data)
+        assertEquals(today to today, w.ranges.last())
+        assertEquals(today.minusDays(6) to today.minusDays(6), w.ranges.first())
+        val m = StatsSeries.build(Period.MONTH, today, data)
+        assertEquals(today.withDayOfMonth(1) to today.withDayOfMonth(7), m.ranges.first())
+        assertEquals(today.withDayOfMonth(today.lengthOfMonth()), m.ranges.last().second)
+        val y = StatsSeries.build(Period.YEAR, today, data)
+        assertEquals(today.withDayOfYear(1).withMonth(2).withDayOfMonth(1) to today.withMonth(2).withDayOfMonth(today.withMonth(2).lengthOfMonth()), y.ranges[1])
+    }
+
     @Test fun `compact amounts for stat chips`() {
         val f = com.promoney.core.money.MoneyFormat::compact
         assertEquals("15.5K", f(BigDecimal("15500")))
