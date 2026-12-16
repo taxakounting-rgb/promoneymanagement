@@ -1,3 +1,3 @@
-# iOS app (Swift + SwiftUI)
+# iOS app (Swift + SwiftUI) — paused
 
-Not started — Phase 2 (backlog C-1). Requires macOS + Xcode 15+. Spec: [docs/ux/ios-spec.md](../../docs/ux/ios-spec.md).
+**Paused by product decision: Android first.** The sign-up, sign-in, password reset and 4-step onboarding sources and the `ProMoneyCore` package are kept here, but they have never been compiled (no Swift toolchain where they were written). Resume with `swift test --package-path ProMoneyCore` and the `ios.yml` simulator build, then port the Android feature set (the Kotlin `core` module is the reference).
