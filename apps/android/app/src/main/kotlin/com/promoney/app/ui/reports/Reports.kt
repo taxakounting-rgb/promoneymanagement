@@ -154,11 +154,7 @@ fun ExportScreen(back: () -> Unit) {
     val toast = LocalToaster.current
     val (params, controls, _) = rememberParams()
     var kind by rememberSaveable { mutableStateOf<ReportsRepository.Kind?>(ReportsRepository.Kind.STATEMENT) }
-    val ent by r.entitlements.state.collectAsState()
-    // Only the file types the user's plan includes (admin panel); Export closes when none is left.
-    val formats = Exporter.Format.entries.filter { ent.enabled(com.promoney.app.data.FeatureGate.exportKey(it.ext)) }
-    var formatPick by rememberSaveable { mutableStateOf(Exporter.Format.PDF) }
-    val format = if (formatPick in formats) formatPick else formats.firstOrNull() ?: Exporter.Format.PDF
+    var format by rememberSaveable { mutableStateOf(Exporter.Format.PDF) }
     var busy by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<java.io.File?>(null) }
     val baseName = (kind?.title ?: "ProMoney reports").replace(Regex("[^A-Za-z0-9]+"), "_").trim('_')
@@ -181,7 +177,7 @@ fun ExportScreen(back: () -> Unit) {
             Picker("Report", ReportsRepository.Kind.entries, kind, { it.title }, { kind = it }, noneLabel = "All reports (one file)", onNone = { kind = null })
             controls()
             Text("File type", style = MaterialTheme.typography.labelLarge)
-            Chips(formats, format, { if (it == Exporter.Format.XLSX) "Excel" else it.name }) { formatPick = it }
+            Chips(Exporter.Format.entries, format, { if (it == Exporter.Format.XLSX) "Excel" else it.name }) { format = it }
             Text("Amounts are written as stored, with 2 decimals.", style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 androidx.compose.material3.Button(onClick = {

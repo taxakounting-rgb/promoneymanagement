@@ -3,6 +3,9 @@
 A separate web panel for running ProMoney: users, plans and subscriptions, features, payments,
 announcements, app settings, admins and an activity log.
 
+> The Android app is at 0.8.6. It does not read feature on/off, announcements or maintenance
+> mode yet, so those settings are saved but have no effect in the app.
+
 ## How it is secured
 
 - It signs in with a normal ProMoney account (email and password). The session is kept in an

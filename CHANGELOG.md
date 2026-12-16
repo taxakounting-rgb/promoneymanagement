@@ -2,7 +2,7 @@
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased] — Android app (full feature set)
-### Added — Admin panel and Android app 0.9.0 (versionCode 20), database 2500
+### Added — Admin panel, database 2500
 - **Admin panel** (`apps/admin`, a separate Next.js site; deploy as a second Vercel project). Sign in with a ProMoney account that has admin access. Pages:
   - **Dashboard:** users, sign-ups per day (30 days), active in 7 days, plans ending soon, blocked users, payments this month.
   - **Users:** search and filters (blocked, email not confirmed, admins, deletion scheduled, plan ending, plan expired). On a user: rename, confirm email, send a password-reset email, set a new password (signs them out everywhere), sign out everywhere, give a plan with an end date, switch single features on or off for that user, record payments, see their financial data (only after typing a reason; every view is logged), block for 1/7/30 days or until unblocked, delete the account.
@@ -11,14 +11,7 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.
   - **Announcements** for everyone, one plan or one user, with start and end dates. **App settings:** maintenance mode and message, sign-ups open, support email, minimum and latest app version. **Admins** (owner, admin, support) and an **Activity log** of every admin change.
   - Security: only the public anon key is used, never the service-role key. Admin data lives in the `private` schema; every action goes through a `public.admin_*` function that checks the role and writes the log. Session cookie is httpOnly.
 - **Database:** migration `20261201002500_admin_console.sql` (schema version 2500): plans, features, per-user overrides, subscriptions, payments, announcements, settings, admins and audit log, plus `my_entitlements()`, `app_public_config()` and `mark_announcement_read()` for the apps. Bootstrap the first owner with `select private.grant_platform_admin('you@example.com', 'owner');`. 55 new pgTAP assertions.
-- **Android 0.9.0** follows the admin panel:
-  - A feature switched off for the user's plan shows "Not available on your plan" in Plan and More (with a lock icon) and does not open, also from notifications and links. Export only offers the file types the plan includes. App lock can only be turned on when the plan includes it (a lock already on keeps working).
-  - **Announcements** appear at the top of Home, with Dismiss (hidden on every phone).
-  - **Maintenance mode** shows a "We'll be right back" screen with the message and a Try again button.
-  - **More > profile card** shows the plan (and its end date).
-  - A **blocked** account is signed out with a note. **Sign-ups closed** says so on the sign-up screen.
-  - Read on app start and every minute while open, and cached for offline use. If nothing can be read, every feature stays on.
-  - Feature locks are applied by the app; the database does not refuse a switched-off feature's data. 4 new unit tests.
+- **Android app stays at 0.8.6** (owner decision). It works with database 2500. In the app, these panel settings have no effect yet: feature on/off, announcements, maintenance mode, and the plan name on the profile. Users, passwords, blocking, plans, payments and subscription records work from the panel. With sign-ups closed, the database still refuses new accounts, but 0.8.6 shows its general error message.
 ### Added / Fixed — Android app 0.8.6 (versionCode 19), database 2400
 - **Sign up with an email that already has an account** now says "An account with this email already exists. Sign in instead." instead of "Something went wrong", however Supabase answers (`user_already_exists`, `email_exists`, or the stand-in user with no identities that it returns when "Confirm email" is on). When Supabase cannot send an email (SMTP settings), the app says "We could not send the email right now" instead of "Something went wrong".
 - **Lock screen: no Unlock button.** A PIN saved by an older version (length not known yet) is checked as soon as 6 digits are typed, or when typing pauses with 4 or 5 digits; a small spinner shows while it is checked. Every check counts as a try, as before.

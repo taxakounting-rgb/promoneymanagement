@@ -162,7 +162,6 @@ class StartViewModel @Inject constructor(
     val pins: PinStore,
     val deepLinks: DeepLinkEvents,
     private val sync: com.promoney.app.data.sync.SyncEngine,
-    val entitlements: com.promoney.app.data.Entitlements,
 ) : ViewModel() {
     val session get() = auth.sessionStatus
     val destination = MutableStateFlow<String?>(null)
@@ -170,8 +169,6 @@ class StartViewModel @Inject constructor(
     val requiredUpdate = MutableStateFlow<com.promoney.app.data.remote.AppConfigDto?>(null)
 
     init {
-        // Maintenance mode and sign-ups (set in the admin panel) are known before anyone signs in.
-        viewModelScope.launch { runCatching { entitlements.refreshPublic() } }
         viewModelScope.launch {
             runCatching { account.appConfig() }.getOrNull()?.let { c ->
                 if (com.promoney.core.ui.AppVersion.check(com.promoney.app.BuildConfig.VERSION_NAME, c.minSupportedVersion, c.latestVersion) ==
@@ -205,9 +202,6 @@ class StartViewModel @Inject constructor(
 
     suspend fun postAuthRoute(): String {
         claimPhone(newAccount = false)
-        // Plan, feature switches and announcements for this account (never holds up the first screen).
-        if (!entitlements.cachedFor(account.userId)) entitlements.clear()
-        viewModelScope.launch { runCatching { entitlements.refresh() } }
         // Device registration never holds up the first screen.
         viewModelScope.launch {
             runCatching {
@@ -230,16 +224,10 @@ class StartViewModel @Inject constructor(
     }
 
     fun markEmailVerified() = viewModelScope.launch { runCatching { auth.markEmailVerified() }.onSuccess { com.promoney.app.data.DataBus.changed() } }
-    fun lockAccount() = viewModelScope.launch { auth.lockAccountOnDevice(); prefs.clear(); pins.clearPin(); entitlements.clear() }
-
-    /** Re-reads plan, features and announcements (on app start and every minute while open). */
-    fun refreshEntitlements() = viewModelScope.launch { runCatching { entitlements.refresh() } }
-    fun forgetEntitlements() = entitlements.clear()
+    fun lockAccount() = viewModelScope.launch { auth.lockAccountOnDevice(); prefs.clear(); pins.clearPin() }
 
     /** The session ended without this phone signing out (expired, revoked, or the account was deleted elsewhere). */
-    fun clearAfterSessionLost() = viewModelScope.launch {
-        runCatching { auth.signOut() }; runCatching { prefs.clear() }; runCatching { pins.clearPin() }; entitlements.clear()
-    }
+    fun clearAfterSessionLost() = viewModelScope.launch { runCatching { auth.signOut() }; runCatching { prefs.clear() }; runCatching { pins.clearPin() } }
 }
 
 @Composable
@@ -265,7 +253,6 @@ fun ProMoneyRoot() {
         }
     }
     val forced by start.requiredUpdate.collectAsState()
-    val ent by start.entitlements.state.collectAsState()
     // The animated launch splash plays once per app start, over the app while it loads underneath.
     var splashDone by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     // First launch: ask for notifications (Android 13+) and camera (receipt scan) right after the splash, once per install.
@@ -287,13 +274,7 @@ fun ProMoneyRoot() {
     ProMoneyTheme(darkTheme = dark, paletteId = palette, motion = animationsOn && systemMotion) {
         Box(Modifier.fillMaxSize()) {
             val f = forced
-            when {
-                f != null -> com.promoney.app.ui.lock.UpdateRequiredScreen(f)
-                ent.maintenance -> com.promoney.app.ui.lock.MaintenanceScreen(ent.maintenanceMessage, ent.supportEmail) {
-                    scope.launch { runCatching { start.entitlements.refresh() } }
-                }
-                else -> ProMoneyNavHost(start = start)
-            }
+            if (f != null) com.promoney.app.ui.lock.UpdateRequiredScreen(f) else ProMoneyNavHost(start = start)
             androidx.compose.animation.AnimatedVisibility(!splashDone, enter = androidx.compose.animation.EnterTransition.None,
                 exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(320))) {
                 com.promoney.app.ui.lock.BrandSplash(dark, animationsOn && systemMotion) { splashDone = true }
@@ -331,7 +312,6 @@ fun ProMoneyNavHost(nav: NavHostController = rememberNavController(), start: Sta
                     runCatching { SyncWorker.requestNow(context, delaySeconds = 2) }   // screens update only if the sync brings changes
                     runCatching { com.promoney.app.notifications.ReminderWorker.runNow(context) }   // due bills become expenses, today's reminders
                 }
-                start.refreshEntitlements()
             }
         }
         lifecycle.addObserver(obs); onDispose { lifecycle.removeObserver(obs) }
@@ -339,11 +319,7 @@ fun ProMoneyNavHost(nav: NavHostController = rememberNavController(), start: Sta
     // While the app is open, pick up changes made elsewhere (web, another phone) every minute, no manual refresh.
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                kotlinx.coroutines.delay(60_000)
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { runCatching { SyncWorker.requestNow(context) } }
-                start.refreshEntitlements()   // plan, feature switches and announcements changed in the admin panel
-            }
+            while (true) { kotlinx.coroutines.delay(60_000); kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { runCatching { SyncWorker.requestNow(context) } } }
         }
     }
 
@@ -364,18 +340,12 @@ fun ProMoneyNavHost(nav: NavHostController = rememberNavController(), start: Sta
         return
     }
     fun go(route: String) {
-        val ent = start.entitlements.state.value
-        if (!ent.canOpen(route)) {
-            toaster(com.promoney.app.data.FeatureGate.featureFor(route)?.let { com.promoney.app.data.FeatureGate.lockedMessage(it) }
-                ?: "Export is not available on your plan.")
-            return
-        }
         if (route.startsWith("promoney://")) { nav.handleDeepLink(Intent(Intent.ACTION_VIEW, Uri.parse(route))); return }
         nav.navigate(route) { launchSingleTop = true }
     }
     fun back() { nav.popBackStack() }
     fun goAfterAuth() { scope.launch { nav.navigate(start.postAuthRoute()) { popUpTo(0) { inclusive = true } } } }
-    fun signedOut() { start.forgetEntitlements(); nav.navigate(Routes.LOGIN) { popUpTo(0) { inclusive = true } } }
+    fun signedOut() { nav.navigate(Routes.LOGIN) { popUpTo(0) { inclusive = true } } }
 
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
@@ -511,23 +481,6 @@ fun ProMoneyNavHost(nav: NavHostController = rememberNavController(), start: Sta
         }
 
         val authed = route != null && route !in setOf(Routes.WELCOME, Routes.SIGNUP, Routes.LOGIN, Routes.FORGOT, Routes.RESET)
-        val ent by start.entitlements.state.collectAsState()
-        // A screen switched off in the admin panel (also when reached by a notification or link) closes with a note.
-        LaunchedEffect(route, ent) {
-            val r = route ?: return@LaunchedEffect
-            if (authed && !ent.canOpen(r)) {
-                toaster(com.promoney.app.data.FeatureGate.featureFor(r)?.let { com.promoney.app.data.FeatureGate.lockedMessage(it) }
-                    ?: "Export is not available on your plan.")
-                if (!nav.popBackStack()) nav.navigate(R.HOME) { popUpTo(0) { inclusive = true } }
-            }
-        }
-        // Blocked from the admin panel: this phone signs out.
-        LaunchedEffect(ent.blocked, authed) {
-            if (ent.blocked && authed) {
-                toaster("This account is blocked. Contact support" + (ent.supportEmail.takeIf { it.isNotBlank() }?.let { " at $it" } ?: "") + ".")
-                start.clearAfterSessionLost(); signedOut()
-            }
-        }
         // Signed out from anywhere (another phone deleted the account, the session was revoked or expired):
         // clear this phone and go to Login instead of showing the old figures.
         val session by start.session.collectAsState()

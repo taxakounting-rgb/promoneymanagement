@@ -25,30 +25,16 @@ class AuthRepository @Inject constructor(
      * confirmation (misconfiguration, surfaced to the user).
      */
     suspend fun signUp(name: String, email: String, password: String): Boolean {
-        if (!signupsOpen()) throw IllegalArgumentException("signups_closed")
-        val user = try {
-            supabase.auth.signUpWith(Email, redirectUrl = REDIRECT_VERIFY) {
-                this.email = email
-                this.password = password
-                data = buildJsonObject { put("display_name", name) }   // read by on_auth_user_created
-            }
-        } catch (t: io.github.jan.supabase.exceptions.RestException) {
-            // Closed in the admin panel after the check above: Supabase only says "Database error saving new user".
-            if (ErrorCodes.from(t) != "user_exists" && !signupsOpen()) throw IllegalArgumentException("signups_closed")
-            throw t
+        val user = supabase.auth.signUpWith(Email, redirectUrl = REDIRECT_VERIFY) {
+            this.email = email
+            this.password = password
+            data = buildJsonObject { put("display_name", name) }   // read by on_auth_user_created
         }
         val hasSession = supabase.auth.currentSessionOrNull() != null
         // With "Confirm email" on, Supabase answers an existing email with a stand-in user that has no identities.
         if (!hasSession && user != null && user.identities?.isEmpty() == true) throw IllegalArgumentException("user_exists")
         return hasSession
     }
-
-    /** The admin panel can close sign-ups; unknown (offline, older server) counts as open. */
-    private suspend fun signupsOpen(): Boolean = runCatching {
-        val cfg = supabase.postgrest.rpc("app_public_config").data
-        (com.promoney.app.data.remote.AppJson.parseToJsonElement(cfg) as? kotlinx.serialization.json.JsonObject)
-            ?.get("signups_open")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content } != "false"
-    }.getOrDefault(true)
 
     suspend fun signIn(email: String, password: String) {
         supabase.auth.signInWith(Email) {

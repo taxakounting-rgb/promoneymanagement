@@ -216,24 +216,3 @@ fun UpdateRequiredScreen(cfg: com.promoney.app.data.remote.AppConfigDto) {
         }
     }
 }
-
-/** Shown instead of the app while maintenance mode is on in the admin panel. */
-@Composable
-fun MaintenanceScreen(message: String, supportEmail: String, onRetry: () -> Unit) {
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            com.promoney.app.ui.components.LogoMark(96.dp, float = true)
-            Spacer(Modifier.height(24.dp))
-            Text("We'll be right back", style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(12.dp))
-            Text(message.ifBlank { "ProMoney is being updated. Your data is safe. Please try again in a little while." },
-                style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (supportEmail.isNotBlank()) {
-                Spacer(Modifier.height(8.dp))
-                Text("Help: $supportEmail", style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Spacer(Modifier.height(24.dp))
-            PrimaryButton("Try again", false, onRetry)
-        }
-    }
-}

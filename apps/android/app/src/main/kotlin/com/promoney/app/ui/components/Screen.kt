@@ -44,7 +44,6 @@ class Repos @Inject constructor(
     val reports: com.promoney.app.data.repo.ReportsRepository,
     val notifications: com.promoney.app.data.local.NotificationDao,
     val outbox: com.promoney.app.data.local.OutboxDao,
-    val entitlements: com.promoney.app.data.Entitlements,
 ) : ViewModel() {
     /** Runs a write; reports an error code (or null) to [done] on the main thread. */
     fun write(done: (String?) -> Unit = {}, block: suspend () -> Unit) {

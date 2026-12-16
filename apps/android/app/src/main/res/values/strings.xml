@@ -65,7 +65,6 @@
     <string name="error_invalid_email">Enter a valid email address.</string>
     <string name="error_weak_password">Password must be at least 8 characters.</string>
     <string name="error_user_exists">An account with this email already exists. Sign in instead.</string>
-    <string name="error_signups_closed">New sign-ups are closed right now. Please try again later.</string>
     <string name="error_email_send_failed">We could not send the email right now. Please try again in a few minutes.</string>
     <string name="error_invalid_credentials">Email or password is incorrect.</string>
     <string name="error_rate_limited">Too many attempts. Please wait a moment.</string>
