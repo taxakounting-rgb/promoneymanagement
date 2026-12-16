@@ -1,0 +1,40 @@
+name: ios
+
+on:
+  pull_request:
+    paths: ['apps/ios/**', 'shared/design-tokens/**', 'shared/validation-specs/**', '.github/workflows/ios.yml']
+  push:
+    branches: [main]
+    paths: ['apps/ios/**', 'shared/design-tokens/**', 'shared/validation-specs/**', '.github/workflows/ios.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  core-linux:
+    name: ProMoneyCore tests (Linux)
+    runs-on: ubuntu-24.04          # Swift is preinstalled on GitHub's Ubuntu images
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift --version && swift test --package-path apps/ios/ProMoneyCore
+
+  app:
+    name: ProMoneyCore tests + app build (macOS, simulator)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test --package-path apps/ios/ProMoneyCore
+      - name: Generate Xcode project
+        working-directory: apps/ios
+        run: |
+          brew install xcodegen
+          cp Config/Secrets.xcconfig.example Config/Secrets.xcconfig
+          xcodegen generate
+      - name: Build for simulator (no signing)
+        working-directory: apps/ios
+        run: |
+          xcodebuild -project ProMoney.xcodeproj -scheme ProMoney \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO build | tail -50
+          test "${PIPESTATUS[0]}" -eq 0
+      # TestFlight upload (release tags) needs App Store Connect API key secrets — see docs/setup.md §9.
