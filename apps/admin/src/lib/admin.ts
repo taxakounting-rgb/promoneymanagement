@@ -28,19 +28,41 @@ export const whoami = cache(async (): Promise<Whoami | null> => {
 
 export type Stats = {
   users_total: number; signups_today: number; signups_7d: number; signups_30d: number;
-  active_7d: number | null; banned: number | null; onboarded: number; scheduled_deletion: number; admins: number;
+  active_today: number; active_7d: number | null; active_30d: number; banned: number | null; unconfirmed: number;
+  onboarded: number; scheduled_deletion: number; admins: number; paying: number; features_off: number;
   by_plan: { code: string; name: string; users: number }[];
   expiring_7d: number;
   revenue_this_month: { currency: string; amount: string }[];
   signups_by_day: { day: string; n: number }[];
   open_announcements: number;
+  maintenance_mode: boolean; signups_open: boolean;
+  recent_signups: { id: string; email: string; name: string | null; created_at: string }[];
 };
+
+export type MoneyRow = { currency: string; amount: string };
+export type Revenue = {
+  months: number;
+  by_month: { month: string; currency: string; amount: string; payments: number }[];
+  by_plan: { plan: string; currency: string; amount: string; payments: number }[];
+  by_method: { method: string; currency: string; amount: string; payments: number }[];
+  totals: { currency: string; amount: string | null; payments: number; refunded: string }[];
+  mrr: MoneyRow[];
+  paying_users: number; trial_users: number; expiring_30d: number; expired_30d: number;
+  new_paying_30d: number; pending_payments: number;
+};
+
+export type FeatureUsage = {
+  key: string; name: string; category: string; enabled_globally: boolean; users_with_data: number | null;
+  overrides_on: number; overrides_off: number; plans_off: string[]; enforced_by_server: boolean;
+};
+
+export type BulkResult = { done: number; failed: { id: string; error: string }[] };
 
 export type UserRow = {
   id: string; email: string; name: string | null; created_at: string; last_sign_in_at: string | null;
   email_confirmed_at: string | null; banned_until: string | null; plan_code: string; plan_name: string;
-  plan_status: string; plan_expires_at: string | null; is_admin: boolean; onboarded: boolean;
-  deletion_scheduled_for: string | null;
+  plan_status: string; plan_expires_at: string | null; is_admin: boolean; admin_role: Role | null; onboarded: boolean;
+  deletion_scheduled_for: string | null; currency: string | null;
 };
 
 export type Payment = {
@@ -63,8 +85,17 @@ export type UserDetail = {
   overrides: { feature_key: string; enabled: boolean; note: string; expires_at: string | null }[];
   payments: Payment[];
   history: { action: string; status: string; plan: string | null; expires_at: string | null; note: string; created_at: string }[];
-  counts: { accounts: number; transactions: number; budgets: number; debts: number; households: number };
+  counts: {
+    accounts: number; transactions: number; budgets: number; bills: number; subscriptions: number; goals: number;
+    debts: number; credit_cards: number; committees: number; households: number;
+  };
   last_transaction_at: string | null;
+  devices: {
+    id: string; platform: string; device_name: string | null; model: string | null; os_version: string | null;
+    app_version: string | null; last_seen_at: string | null; revoked_at: string | null; created_at: string;
+  }[];
+  notes: { id: string; body: string; created_at: string; by: string | null; mine: boolean }[];
+  recent_admin_actions: { action: string; details: Record<string, unknown>; created_at: string; admin_email: string | null }[];
 };
 
 export type Plan = {

@@ -1,6 +1,6 @@
 'use client';
 
-import Link from 'next/link';
+import Link, { useLinkStatus } from 'next/link';
 import { usePathname } from 'next/navigation';
 
 const LINKS: { href: string; label: string }[] = [
@@ -8,6 +8,7 @@ const LINKS: { href: string; label: string }[] = [
   { href: '/users', label: 'Users' },
   { href: '/subscriptions', label: 'Subscriptions' },
   { href: '/payments', label: 'Payments' },
+  { href: '/revenue', label: 'Revenue' },
   { href: '/plans', label: 'Plans' },
   { href: '/features', label: 'Features' },
   { href: '/announcements', label: 'Announcements' },
@@ -31,10 +32,16 @@ export function Nav() {
               active ? 'bg-brand text-white' : 'text-fg2 hover:bg-surface2 hover:text-fg'
             }`}
           >
-            {l.label}
+            <span className="flex items-center justify-between gap-2">{l.label}<Pending /></span>
           </Link>
         );
       })}
     </nav>
   );
+}
+
+/** A small dot while the page behind a clicked link is loading. */
+function Pending() {
+  const { pending } = useLinkStatus();
+  return <span aria-hidden className={`h-1.5 w-1.5 rounded-full bg-current transition-opacity ${pending ? 'animate-pulse opacity-80' : 'opacity-0'}`} />;
 }

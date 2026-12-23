@@ -37,6 +37,12 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
         </div>
         <button className="btn-primary" type="submit">Search</button>
         {sp.q && <Link href="/payments" className="btn-ghost">Clear</Link>}
+        {isAdmin && (
+          <a className="btn-ghost ml-auto" href={`/export/payments${sp.q ? `?q=${encodeURIComponent(sp.q)}` : ''}`} download>
+            Download CSV
+          </a>
+        )}
+        <Link className="btn-ghost" href="/revenue">Revenue report</Link>
       </form>
       <div className="card overflow-x-auto p-0 md:p-0">
         {data.rows.length === 0 ? <div className="p-4"><Empty>No payments.</Empty></div> : (

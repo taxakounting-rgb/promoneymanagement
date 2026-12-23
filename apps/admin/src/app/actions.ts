@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
-import { AdminError, rpc } from '@/lib/admin';
+import { AdminError, rpc, type BulkResult } from '@/lib/admin';
 import { endOfDayPk, errorText, isAmount } from '@/lib/format';
 import { createClient } from '@/lib/supabase';
 
@@ -111,6 +111,72 @@ export async function deleteUser(_: Result, fd: FormData): Promise<Result> {
   const r = await run(() => rpc('admin_delete_user', { p_uid: uid, p_confirm_email: s(fd, 'confirm') }), '', ['/users', '/']);
   if (r.error) return r;
   redirect('/users?deleted=1');
+}
+
+// ---- Notes -------------------------------------------------------------------------------
+
+export async function addNote(_: Result, fd: FormData): Promise<Result> {
+  const uid = uuid(s(fd, 'uid'));
+  if (!uid) return { error: 'Missing user.' };
+  if (!s(fd, 'body')) return { error: 'Write the note first.' };
+  return run(() => rpc('admin_add_user_note', { p_uid: uid, p_body: s(fd, 'body') }), 'Note saved.', [`/users/${uid}`]);
+}
+
+export async function deleteNote(_: Result, fd: FormData): Promise<Result> {
+  const id = uuid(s(fd, 'id'));
+  const uid = uuid(s(fd, 'uid'));
+  if (!id) return { error: 'Missing note.' };
+  return run(() => rpc('admin_delete_user_note', { p_id: id }), 'Note deleted.', uid ? [`/users/${uid}`] : []);
+}
+
+// ---- Bulk actions on many users ------------------------------------------------------------
+
+const BULK = ['set_plan', 'clear_plan', 'ban', 'unban', 'sign_out', 'set_feature', 'confirm_email'] as const;
+
+export async function bulkAction(_: Result, fd: FormData): Promise<Result> {
+  const ids = [...new Set(fd.getAll('ids').map(String).filter((v) => uuid(v)))];
+  const action = s(fd, 'bulk_action') as (typeof BULK)[number];
+  if (ids.length === 0) return { error: 'Select at least one user.' };
+  if (ids.length > 500) return { error: 'Select 500 users or fewer at a time.' };
+  if (!BULK.includes(action)) return { error: 'Choose what to do.' };
+  const args: Record<string, unknown> = { note: 'Bulk action' };
+  if (action === 'set_plan') {
+    const plan = uuid(s(fd, 'bulk_plan'));
+    if (!plan) return { error: 'Choose a plan.' };
+    args.plan_id = plan;
+    args.status = 'active';
+    if (s(fd, 'bulk_expires')) {
+      const until = endOfDayPk(s(fd, 'bulk_expires'));
+      if (!until) return { error: 'Pick a valid end date.' };
+      args.expires_at = until;
+    }
+  }
+  if (action === 'ban') {
+    const days = s(fd, 'bulk_days');
+    args.until = days === 'forever'
+      ? '2999-12-31T23:59:59+05:00'
+      : new Date(Date.now() + Math.max(1, Number.parseInt(days, 10) || 1) * 86_400_000).toISOString();
+    args.reason = s(fd, 'bulk_reason');
+  }
+  if (action === 'set_feature') {
+    if (!s(fd, 'bulk_feature')) return { error: 'Choose a feature.' };
+    const mode = s(fd, 'bulk_mode');
+    args.feature = s(fd, 'bulk_feature');
+    args.enabled = mode === 'on' ? true : mode === 'off' ? false : null;
+  }
+  let r: BulkResult;
+  try {
+    r = await rpc<BulkResult>('admin_bulk_action', { p_uids: ids, p_action: action, p_args: args });
+  } catch (e) {
+    return { error: errorText(e instanceof Error ? e.message : String(e)) };
+  }
+  revalidatePath('/users');
+  revalidatePath('/');
+  if (r.failed.length === 0) return { ok: `Done for ${r.done} user${r.done === 1 ? '' : 's'}.` };
+  const first = errorText(r.failed[0]!.error);
+  return r.done === 0
+    ? { error: `Nothing changed. ${first}` }
+    : { ok: `Done for ${r.done}. ${r.failed.length} skipped: ${first}` };
 }
 
 // ---- Plans for a user --------------------------------------------------------------------

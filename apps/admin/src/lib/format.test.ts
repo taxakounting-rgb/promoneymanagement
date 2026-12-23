@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { can, endOfDayPk, errorText, groupAmount, isAmount } from './format.ts';
+import { can, endOfDayPk, errorText, groupAmount, isAmount, csvCell, toCsv } from './format.ts';
 
 test('groups amounts without floating point', () => {
   assert.equal(groupAmount('999.50'), '999.50');
@@ -34,4 +34,15 @@ test('roles', () => {
 test('error messages', () => {
   assert.equal(errorText('not_admin'), 'Your account does not have permission for this.');
   assert.match(errorText('new row violates check constraint "plan_payments_reference_check"'), /card number/);
+});
+
+test('csv cells are quoted and never start a formula', () => {
+  assert.equal(csvCell('plain'), 'plain');
+  assert.equal(csvCell('a,b'), '"a,b"');
+  assert.equal(csvCell('say "hi"'), '"say ""hi"""');
+  assert.equal(csvCell('=HYPERLINK("x")'), `"'=HYPERLINK(""x"")"`);
+  assert.equal(csvCell('+92300'), "'+92300");
+  assert.equal(csvCell('-500.25'), '-500.25');
+  assert.equal(csvCell(null), '');
+  assert.equal(toCsv(['a', 'b'], [[1, 'x']]), 'a,b\r\n1,x\r\n');
 });

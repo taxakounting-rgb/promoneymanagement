@@ -3,8 +3,10 @@
 A separate web panel for running ProMoney: users, plans and subscriptions, features, payments,
 announcements, app settings, admins and an activity log.
 
-> The Android app is at 0.8.6. It does not read feature on/off, announcements or maintenance
-> mode yet, so those settings are saved but have no effect in the app.
+> Database 2600 refuses new entries for 11 switched-off features (budgets, bills, subscriptions,
+> goals, emergency fund, debts, credit cards, EMI, committees, family) from any app version.
+> Android 0.9.1 also hides locked screens and shows announcements, maintenance mode and the plan.
+> Older apps (0.8.6) show a general error when a switched-off feature is refused.
 
 ## How it is secured
 
@@ -15,7 +17,8 @@ announcements, app settings, admins and an activity log.
   `private.platform_admins` and writes `private.admin_audit_log`. The admin tables live in the
   `private` schema, which the API does not expose, so an app user cannot read or change them.
 - Roles: **owner** (everything, including admins), **admin** (everything except admins),
-  **support** (read only, plus "send reset email" and "sign out everywhere").
+  **support** (read only, plus "send reset email", "sign out everywhere" and support notes).
+  CSV downloads and bulk changes (other than sign out) need admin or owner, and are logged.
 - A user's money data is shown only after the admin types a reason. Every view is logged.
 - Payment references that look like card numbers are refused by the database.
 - Pages send `X-Robots-Tag: noindex` and `Referrer-Policy: no-referrer`.
