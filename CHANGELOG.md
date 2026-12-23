@@ -2,6 +2,30 @@
 All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased] — Android app (full feature set)
+### Added — Feature switches enforced by the database, admin panel tools, Android 0.9.1 (versionCode 21), database 2600
+- **Switching a feature off now really stops it.** Migration `20261201002600_admin_enforcement.sql` (schema version 2600) adds a check on the database tables of 11 features: budgets, bills, subscriptions, savings goals, emergency fund, debts, credit cards, EMI plans, committees and family sharing. While a feature is off for a user (for everyone, for their plan, or for them alone), new entries are refused with `feature_disabled`, from any app version. Existing entries can still be opened, edited and deleted. A personal override that switches it on wins. Scheduled jobs are not affected. A create that the app sends again with the same id is still ignored as a duplicate, not refused. Onboarding still finishes when Budgets is off: the optional first budget is skipped.
+  - Calendar, payoff planner, receipt scan, insights, reports, exports and app lock are screens inside the app: app 0.9.1 hides them, while older apps keep showing them.
+- **Faster admin lists:** the users list, dashboard and exports read each user's plan with one query instead of one call per user. With 5,000 users, the users list takes about 17 ms and the dashboard about 23 ms in the local database.
+- **Admin panel:**
+  - **Revenue page:** paid revenue by month (3, 6, 12 or 24 months), by plan and by payment method, refunds, monthly recurring revenue, paying and trial users, plans ending in 30 days, plans expired in the last 30 days, and pending payments.
+  - **Users:**
+    - Bulk actions on the ticked users: change plan, move to the default plan, switch a feature on or off, block, unblock, mark email confirmed, sign out everywhere. Each user is handled separately, so one failure does not stop the others. Up to 500 users at a time.
+    - Sorting: newest, oldest, last sign-in, email, name.
+    - New filters: on a paid plan, active in 7 days, not seen in 30 days, setup not finished.
+    - **Download CSV** of the filtered list (admins and owners only; logged).
+  - **User page:** support notes, the phones and app versions the user has used, record counts for every feature, and a link to the full activity log for that user.
+  - **Features page:** shows whether each switch is enforced by the database or only hidden by the app, how many users have data in it, and how many personal overrides force it on or off.
+  - **Dashboard:** active today and in 30 days, paying users, email not confirmed, setup not finished, the newest users, and warnings when maintenance mode is on, sign-ups are closed or features are switched off.
+  - **Payments:** Download CSV and a link to the revenue report. **Activity log:** search by admin or user email.
+  - CSV cells that start like a formula are written as text, so spreadsheet apps do not run them.
+  - The menu shows a small dot while a page loads.
+- **Android 0.9.1** (on top of 0.8.6; every 0.8.6 feature is unchanged) brings back the 0.9.0 panel support and adds to it:
+  - Feature locks in Plan and More, also for links and notifications; Export only offers the allowed file types; App lock follows the plan.
+  - Announcements on Home, the maintenance screen, the plan on the profile card, the note for a blocked account, and the sign-ups-closed message.
+  - New: when the server refuses a switched-off feature, the app says "This feature is not available on your plan right now" and reloads the switches, so the screen locks at once.
+  - New: **Add account** hides the Credit card type while Credit cards is switched off.
+  - Works with database 2500 or later.
+- Tests: 53 new pgTAP assertions (`170_admin_enforcement`), 6 admin unit tests, 24 browser checks against a local server, and 33 Android app unit tests.
 ### Added — Admin panel, database 2500
 - **Admin panel** (`apps/admin`, a separate Next.js site; deploy as a second Vercel project). Sign in with a ProMoney account that has admin access. Pages:
   - **Dashboard:** users, sign-ups per day (30 days), active in 7 days, plans ending soon, blocked users, payments this month.
@@ -11,7 +35,7 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.
   - **Announcements** for everyone, one plan or one user, with start and end dates. **App settings:** maintenance mode and message, sign-ups open, support email, minimum and latest app version. **Admins** (owner, admin, support) and an **Activity log** of every admin change.
   - Security: only the public anon key is used, never the service-role key. Admin data lives in the `private` schema; every action goes through a `public.admin_*` function that checks the role and writes the log. Session cookie is httpOnly.
 - **Database:** migration `20261201002500_admin_console.sql` (schema version 2500): plans, features, per-user overrides, subscriptions, payments, announcements, settings, admins and audit log, plus `my_entitlements()`, `app_public_config()` and `mark_announcement_read()` for the apps. Bootstrap the first owner with `select private.grant_platform_admin('you@example.com', 'owner');`. 55 new pgTAP assertions.
-- **Android app stays at 0.8.6** (owner decision). It works with database 2500. In the app, these panel settings have no effect yet: feature on/off, announcements, maintenance mode, and the plan name on the profile. Users, passwords, blocking, plans, payments and subscription records work from the panel. With sign-ups closed, the database still refuses new accounts, but 0.8.6 shows its general error message.
+- At this release the Android app stayed at 0.8.6, so feature on/off, announcements, maintenance mode and the plan name had no effect in the app (see 0.9.1 above).
 ### Added / Fixed — Android app 0.8.6 (versionCode 19), database 2400
 - **Sign up with an email that already has an account** now says "An account with this email already exists. Sign in instead." instead of "Something went wrong", however Supabase answers (`user_already_exists`, `email_exists`, or the stand-in user with no identities that it returns when "Confirm email" is on). When Supabase cannot send an email (SMTP settings), the app says "We could not send the email right now" instead of "Something went wrong".
 - **Lock screen: no Unlock button.** A PIN saved by an older version (length not known yet) is checked as soon as 6 digits are typed, or when typing pauses with 4 or 5 digits; a small spinner shows while it is checked. Every check counts as a try, as before.
