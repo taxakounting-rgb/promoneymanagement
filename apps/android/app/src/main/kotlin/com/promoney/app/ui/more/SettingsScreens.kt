@@ -149,6 +149,7 @@ fun SecurityScreen(back: () -> Unit, signedOut: () -> Unit) {
     val bio by r.prefs.biometricEnabled.collectAsState(initial = false)
     val data = rememberLoad { com.promoney.app.data.both({ runCatching { r.account.devices() }.getOrDefault(emptyList()) }, { runCatching { r.account.sessions() }.getOrDefault(emptyList()) }) }
     var setPin by remember { mutableStateOf(false) }
+    val ent by r.entitlements.state.collectAsState()
     var confirmSignOut by remember { mutableStateOf(false) }
     var gone by remember { mutableStateOf(setOf<String>()) }   // revoked here: off the list at once, before the reload
     ScreenScaffold("Security", onBack = back) { pad ->
@@ -158,8 +159,12 @@ fun SecurityScreen(back: () -> Unit, signedOut: () -> Unit) {
             ListBody {
                 item {
                     SectionCard("App lock") {
+                        // A lock that is already on keeps working; only turning it on needs the plan to include it.
+                        val lockAllowed = ent.enabled("app_lock") || (lock && r.pins.hasPin)
+                        if (!lockAllowed) Text(com.promoney.app.data.FeatureGate.lockedMessage("app_lock"), style = MaterialTheme.typography.bodySmall)
                         SwitchRow("Require PIN to open ProMoney", lock && r.pins.hasPin) { on ->
-                            if (on && !r.pins.hasPin) setPin = true else r.write { r.prefs.setAppLock(on) }
+                            if (on && !lockAllowed) toast(com.promoney.app.data.FeatureGate.lockedMessage("app_lock"))
+                            else if (on && !r.pins.hasPin) setPin = true else r.write { r.prefs.setAppLock(on) }
                         }
                         SwitchRow("Unlock with fingerprint / face", bio, "Uses your phone's biometrics; the PIN is the fallback") { on -> r.write { r.prefs.setBiometric(on) } }
                         TextButton(onClick = { setPin = true }) { Text(if (r.pins.hasPin) "Change PIN" + (r.pins.pinLength?.let { " ($it digits)" } ?: "") else "Set PIN") }

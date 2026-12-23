@@ -107,5 +107,9 @@ export const ACTION_LABELS: Record<string, string> = {
   update_payment: 'Changed payment status', create_announcement: 'Created announcement',
   update_announcement: 'Edited announcement', delete_announcement: 'Deleted announcement',
   set_config: 'Changed setting', set_app_version: 'Changed app version rules',
+  export_payments: 'Exported payments', add_user_note: 'Added note', delete_user_note: 'Deleted note',
+  bulk_set_plan: 'Bulk: changed plan', bulk_clear_plan: 'Bulk: default plan', bulk_ban: 'Bulk: blocked',
+  bulk_unban: 'Bulk: unblocked', bulk_sign_out: 'Bulk: signed out', bulk_set_feature: 'Bulk: changed feature',
+  bulk_confirm_email: 'Bulk: confirmed email',
 };
 export const actionLabel = (a: string) => ACTION_LABELS[a] ?? a.replace(/_/g, ' ');

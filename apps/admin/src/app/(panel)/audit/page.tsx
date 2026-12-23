@@ -12,13 +12,16 @@ function details(d: Record<string, unknown>): string {
     .join(', ');
 }
 
-export default async function AuditPage({ searchParams }: { searchParams: Promise<{ action?: string; offset?: string }> }) {
+export default async function AuditPage({ searchParams }: { searchParams: Promise<{ action?: string; offset?: string; q?: string; user?: string }> }) {
   const sp = await searchParams;
   const action = sp.action && ACTION_LABELS[sp.action] ? sp.action : undefined;
   const offset = Math.max(0, Number.parseInt(sp.offset ?? '0', 10) || 0);
+  const user = sp.user && /^[0-9a-f-]{36}$/i.test(sp.user) ? sp.user : undefined;
   let rows: AuditRow[];
   try {
-    rows = await rpc<AuditRow[]>('admin_audit_log', { p_action: action ?? null, p_limit: LIMIT, p_offset: offset });
+    rows = await rpc<AuditRow[]>('admin_audit_log', {
+      p_target: user ?? null, p_action: action ?? null, p_limit: LIMIT, p_offset: offset, p_search: sp.q || null,
+    });
   } catch (e) {
     return <ErrorBox message={errorText((e as Error).message)} />;
   }
@@ -34,8 +37,13 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
             {Object.entries(ACTION_LABELS).sort((a, b) => a[1].localeCompare(b[1])).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
           </select>
         </div>
+        <div className="min-w-[220px] flex-1">
+          <label className="label" htmlFor="q">Admin or user email</label>
+          <input id="q" name="q" defaultValue={sp.q ?? ''} className="input" />
+        </div>
+        {user && <input type="hidden" name="user" value={user} />}
         <button className="btn-primary" type="submit">Filter</button>
-        {action && <Link href="/audit" className="btn-ghost">Clear</Link>}
+        {(action || sp.q || user) && <Link href="/audit" className="btn-ghost">Clear</Link>}
       </form>
       <div className="card overflow-x-auto p-0 md:p-0">
         {rows.length === 0 ? <div className="p-4"><Empty>Nothing logged yet.</Empty></div> : (
@@ -57,7 +65,7 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
           </table>
         )}
       </div>
-      <Pager base="/audit" params={{ action }} offset={offset} limit={LIMIT} total={total} />
+      <Pager base="/audit" params={{ action, q: sp.q, user }} offset={offset} limit={LIMIT} total={total} />
     </>
   );
 }

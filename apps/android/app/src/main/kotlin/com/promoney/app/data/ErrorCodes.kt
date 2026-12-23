@@ -11,6 +11,7 @@ import io.github.jan.supabase.exceptions.RestException
 object ErrorCodes {
     /** Stable machine codes raised by the database (PM4xx `message`). */
     val dbCodes = listOf(
+        "feature_disabled",
         "debt_payment_not_found",
         "debt_charge_not_found",
         "debt_charge_paid",

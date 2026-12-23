@@ -35,6 +35,7 @@ class AccountRepository @Inject constructor(
     /** The user's name as last seen (works offline and while the profile is loading). */
     val profileName: kotlinx.coroutines.flow.Flow<String?> get() = prefs.profileNameFlow
     val email: String? get() = remote.userEmail
+    val userId: String? get() = remote.userId
     suspend fun settings(): SettingsDto? = remote.list<SettingsDto>("user_settings").firstOrNull()
     suspend fun updateProfile(p: ProfileDto, name: String, country: String, timezone: String) {
         remote.update("profiles", p.id, p.version, row("display_name" to name, "country_code" to country, "timezone" to timezone))
@@ -261,4 +262,4 @@ class AccountRepository @Inject constructor(
 }
 
 /** Server schema this app needs (backend/supabase/migrations, public.app_schema_version()). */
-const val REQUIRED_SCHEMA = 2400
+const val REQUIRED_SCHEMA = 2500

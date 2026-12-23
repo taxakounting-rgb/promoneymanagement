@@ -28,6 +28,11 @@ const MESSAGES: Record<string, string> = {
   payment_not_found: 'That payment no longer exists.',
   announcement_not_found: 'That announcement no longer exists.',
   invalid_audience: 'Choose who should see the announcement.',
+  no_users_selected: 'Select at least one user.',
+  too_many_users: 'Select 500 users or fewer at a time.',
+  note_empty: 'Write the note first.',
+  note_not_found: 'That note no longer exists.',
+  feature_disabled: 'This feature is switched off for this account.',
 };
 
 /** Turns a database error into a sentence for the admin. */
@@ -38,6 +43,18 @@ export function errorText(message: string | undefined | null): string {
   if (message.includes('duplicate key') && message.includes('code')) return 'A plan with that code already exists.';
   if (message.includes('violates check constraint')) return 'One of the values is not allowed.';
   return message;
+}
+
+/** One CSV cell: quoted when needed, and guarded so spreadsheet apps never run it as a formula. */
+export function csvCell(v: unknown): string {
+  if (v === null || v === undefined) return '';
+  let s = typeof v === 'object' ? JSON.stringify(v) : String(v);
+  if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = `'${s}`;
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+export function toCsv(header: string[], rows: unknown[][]): string {
+  return [header, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }
 
 /** "999.50" -> "999.50", "1234567.5" -> "1,234,567.50". Works on the string, never a float. */

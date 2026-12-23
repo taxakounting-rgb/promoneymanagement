@@ -44,12 +44,15 @@ class Repos @Inject constructor(
     val reports: com.promoney.app.data.repo.ReportsRepository,
     val notifications: com.promoney.app.data.local.NotificationDao,
     val outbox: com.promoney.app.data.local.OutboxDao,
+    val entitlements: com.promoney.app.data.Entitlements,
 ) : ViewModel() {
     /** Runs a write; reports an error code (or null) to [done] on the main thread. */
     fun write(done: (String?) -> Unit = {}, block: suspend () -> Unit) {
         viewModelScope.launch {
             val error = attempt(block)
             if (error == null) com.promoney.app.data.DataBus.changed()   // every open screen reloads itself
+            // The admin switched this feature off since the app last checked: lock it on the phone too.
+            if (error == "feature_disabled") runCatching { entitlements.refresh() }
             done(error)
         }
     }

@@ -29,7 +29,7 @@ enum ErrorText {
             case .userAlreadyExists, .emailExists: return "user_exists"
             case .invalidCredentials: return "invalid_credentials"
             case .weakPassword: return "weak_password"
-            case .emailAddressInvalid: return "invalid_email"
+            case ErrorCode("email_address_invalid"): return "invalid_email"
             case .overRequestRateLimit, .overEmailSendRateLimit: return "rate_limited"
             default: return "generic"
             }

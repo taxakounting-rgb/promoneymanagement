@@ -1,9 +1,9 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { rpc, whoami, type AuditRow, type Feature, type Plan, type UserDetail } from '@/lib/admin';
+import { rpc, whoami, type Feature, type Plan, type UserDetail } from '@/lib/admin';
 import { can, date, dateTime, dayInput, errorText, isFuture, money } from '@/lib/format';
 import {
-  banUser, clearUserPlan, confirmEmail, deleteUser, recordPayment, renameUser, sendReset, setPassword, setUserFeature,
+  addNote, banUser, clearUserPlan, confirmEmail, deleteNote, deleteUser, recordPayment, renameUser, sendReset, setPassword, setUserFeature,
   setUserPlan, signOutUser, unbanUser,
 } from '@/app/actions';
 import { ActionForm } from '@/components/ActionForm';
@@ -16,13 +16,12 @@ export default async function UserPage({ params }: { params: Promise<{ id: strin
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
   const me = (await whoami())!;
-  let u: UserDetail, plans: Plan[], features: Feature[], log: AuditRow[];
+  let u: UserDetail, plans: Plan[], features: Feature[];
   try {
-    [u, plans, features, log] = await Promise.all([
+    [u, plans, features] = await Promise.all([
       rpc<UserDetail>('admin_get_user', { p_uid: id }),
       rpc<Plan[]>('admin_list_plans'),
       rpc<Feature[]>('admin_list_features'),
-      rpc<AuditRow[]>('admin_audit_log', { p_target: id, p_limit: 30 }),
     ]);
   } catch (e) {
     const msg = (e as Error).message;
@@ -59,10 +58,21 @@ export default async function UserPage({ params }: { params: Promise<{ id: strin
             <div><dt className="label">Email confirmed</dt><dd className="num">{dateTime(u.auth.email_confirmed_at)}</dd></div>
             <div><dt className="label">Currency / country</dt><dd>{u.profile ? `${u.profile.default_currency} / ${u.profile.country_code}` : '-'}</dd></div>
             <div><dt className="label">Setup finished</dt><dd className="num">{dateTime(u.profile?.onboarding_completed_at)}</dd></div>
-            <div><dt className="label">Records</dt>
-              <dd className="text-fg2">{u.counts.accounts} accounts, {u.counts.transactions} transactions, {u.counts.budgets} budgets, {u.counts.debts} debts</dd></div>
             <div><dt className="label">Last entry</dt><dd className="num">{dateTime(u.last_transaction_at)}</dd></div>
+            <div><dt className="label">Language / time zone</dt><dd>{u.profile ? `${u.profile.language} / ${u.profile.timezone}` : '-'}</dd></div>
           </dl>
+          <div>
+            <p className="label">Records in the app</p>
+            <ul className="flex flex-wrap gap-2 text-xs">
+              {([['accounts', 'Accounts'], ['transactions', 'Transactions'], ['budgets', 'Budgets'], ['bills', 'Bills'],
+                 ['subscriptions', 'Subscriptions'], ['goals', 'Goals'], ['debts', 'Debts'], ['credit_cards', 'Cards'],
+                 ['committees', 'Committees'], ['households', 'Families']] as const).map(([k, l]) => (
+                <li key={k} className="rounded-control border border-line px-2 py-1 text-fg2">
+                  {l} <span className="num font-semibold text-fg">{u.counts[k] ?? 0}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
           {isAdmin && (
             <ActionForm action={renameUser} submit="Save name" tone="ghost" inline>
               <input type="hidden" name="uid" value={u.id} />
@@ -207,6 +217,55 @@ export default async function UserPage({ params }: { params: Promise<{ id: strin
         </Section>
       </div>
 
+      <div className="grid gap-5 xl:grid-cols-2">
+        <Section title="Support notes" sub="Only admins see these. Never write passwords or card details.">
+          <ActionForm action={addNote} submit="Add note" tone="ghost">
+            <input type="hidden" name="uid" value={u.id} />
+            <label className="sr-only" htmlFor="note-body">Note</label>
+            <textarea id="note-body" name="body" rows={2} maxLength={1000} required className="input" placeholder="For example: called about a refund" />
+          </ActionForm>
+          {u.notes.length === 0 ? <p className="muted">No notes yet.</p> : (
+            <ul className="space-y-3">
+              {u.notes.map((n) => (
+                <li key={n.id} className="rounded-control border border-line p-3 text-sm">
+                  <p className="whitespace-pre-wrap break-words text-fg">{n.body}</p>
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+                    <span><span className="num">{dateTime(n.created_at)}</span> by {n.by ?? 'removed admin'}</span>
+                    {(n.mine || isAdmin) && (
+                      <ActionForm action={deleteNote} submit="Delete" tone="ghost" compact confirm="Delete this note?">
+                        <input type="hidden" name="id" value={n.id} /><input type="hidden" name="uid" value={u.id} />
+                      </ActionForm>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Section>
+
+        <Section title="Phones and app versions" sub="Devices this account has used. Sign out everywhere to end all of them.">
+          {u.devices.length === 0 ? <p className="muted">No devices reported yet.</p> : (
+            <div className="overflow-x-auto">
+              <table className="table min-w-[480px]">
+                <thead><tr><th>Device</th><th>App</th><th>Last seen</th></tr></thead>
+                <tbody>
+                  {u.devices.map((d) => (
+                    <tr key={d.id} className={d.revoked_at ? 'opacity-50' : ''}>
+                      <td>
+                        <span className="text-fg">{d.device_name || d.model || d.platform}</span>
+                        <p className="text-xs text-muted capitalize">{d.platform}{d.os_version ? ` ${d.os_version}` : ''}{d.revoked_at ? ' - removed' : ''}</p>
+                      </td>
+                      <td className="num">{d.app_version ?? '-'}</td>
+                      <td className="num">{dateTime(d.last_seen_at)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Section>
+      </div>
+
       <Section title="Features" sub="An override for this user wins over the plan and the global switch. Remove it to let the plan decide.">
         <div className="overflow-x-auto">
           <table className="table min-w-[720px]">
@@ -248,11 +307,12 @@ export default async function UserPage({ params }: { params: Promise<{ id: strin
         </Section>
       )}
 
-      <Section title="Admin activity for this user">
-        {log.length === 0 ? <p className="muted">Nothing yet.</p> : (
+      <Section title="Admin activity for this user" sub="The last 20 changes.">
+        <Link href={`/audit?user=${u.id}`} className="text-sm text-[#9DB8FF] hover:underline">Full log for this user</Link>
+        {u.recent_admin_actions.length === 0 ? <p className="muted">Nothing yet.</p> : (
           <ul className="space-y-1 text-sm">
-            {log.map((l) => (
-              <li key={l.id} className="text-fg2">
+            {u.recent_admin_actions.map((l, i) => (
+              <li key={i} className="text-fg2">
                 <span className="num text-muted">{dateTime(l.created_at)}</span> {actionLabel(l.action)}
                 <span className="text-muted"> by {l.admin_email ?? 'removed admin'}</span>
               </li>

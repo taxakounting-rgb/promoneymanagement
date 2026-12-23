@@ -40,6 +40,8 @@ fun errorText(code: String): Int = when (code) {
     "invalid_email" -> R.string.error_invalid_email
     "weak_password" -> R.string.error_weak_password
     "user_exists" -> R.string.error_user_exists
+    "signups_closed" -> R.string.error_signups_closed
+    "feature_disabled" -> R.string.error_feature_disabled
     "email_send_failed" -> R.string.error_email_send_failed
     "invalid_credentials" -> R.string.error_invalid_credentials
     "rate_limited" -> R.string.error_rate_limited

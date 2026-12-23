@@ -8,7 +8,7 @@ select tests.create_user('staff@example.com', '{"display_name":"Staff"}') as sta
 select tests.create_user('helper@example.com') as helper \gset
 select tests.create_user('alice@example.com', '{"display_name":"Alice"}') as alice \gset
 
-select is(public.app_schema_version(), 2500, 'schema version is 2500');
+select ok(public.app_schema_version() >= 2500, 'schema version is 2500 or later');
 
 -- Bootstrap: the first owner is added from the SQL Editor (as the database owner).
 select is(private.grant_platform_admin('OWNER@example.com', 'owner'), :'owner'::uuid, 'first owner added by email');

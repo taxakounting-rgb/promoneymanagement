@@ -1,5 +1,5 @@
 import { Fragment } from 'react';
-import { rpc, whoami, type Feature, type Plan } from '@/lib/admin';
+import { rpc, whoami, type Feature, type FeatureUsage, type Plan } from '@/lib/admin';
 import { can, errorText } from '@/lib/format';
 import { setFeatureGlobal, setPlanFeature } from '@/app/actions';
 import { ActionForm } from '@/components/ActionForm';
@@ -9,19 +9,29 @@ export const metadata = { title: 'Features - ProMoney Admin' };
 
 export default async function FeaturesPage() {
   const me = (await whoami())!;
-  let plans: Plan[], features: Feature[];
+  let plans: Plan[], features: Feature[], usage: FeatureUsage[];
   try {
-    [plans, features] = await Promise.all([rpc<Plan[]>('admin_list_plans'), rpc<Feature[]>('admin_list_features')]);
+    [plans, features, usage] = await Promise.all([
+      rpc<Plan[]>('admin_list_plans'), rpc<Feature[]>('admin_list_features'), rpc<FeatureUsage[]>('admin_feature_usage'),
+    ]);
   } catch (e) {
     return <ErrorBox message={errorText((e as Error).message)} />;
   }
   const isAdmin = can(me.role, 'admin');
   const cats = [...new Set(features.map((f) => f.category))];
+  const use = new Map(usage.map((x) => [x.key, x]));
+  const off = features.filter((f) => !f.enabled_globally).length;
 
   return (
     <>
       <PageHead title="Features"
-                sub="Switch a feature off for everyone, or choose which plans include it. A per-user override (on the user page) wins over both. The app picks up changes the next time it refreshes." />
+                sub="Switch a feature off for everyone, or choose which plans include it. A per-user override (on the user page) wins over both." />
+      <div className="card space-y-1 text-sm text-fg2">
+        <p><span className="badge-good">Server</span> The database itself refuses new entries for this feature while it is off, in every app version.
+          Existing entries stay and can still be opened, edited and deleted.</p>
+        <p><span className="badge-muted">App</span> A screen or tool inside the app (reports, exports, receipt scan). App 0.9.1 or later hides it; older apps keep showing it.</p>
+        {off > 0 && <p className="text-warn">{off} feature{off === 1 ? ' is' : 's are'} off for everyone right now.</p>}
+      </div>
       <div className="card overflow-x-auto p-0 md:p-0">
         <table className="table min-w-[760px]">
           <thead>
@@ -40,12 +50,17 @@ export default async function FeaturesPage() {
                     <td>
                       <span className="text-fg">{f.name}</span>
                       {f.description && <p className="text-xs text-muted">{f.description}</p>}
-                      {f.overrides > 0 && <p className="text-xs text-warn">{f.overrides} user override{f.overrides === 1 ? '' : 's'}</p>}
+                      <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted">
+                        {use.get(f.key)?.enforced_by_server ? <span className="badge-good">Server</span> : <span className="badge-muted">App</span>}
+                        {use.get(f.key)?.users_with_data != null && <span>{use.get(f.key)!.users_with_data} users have data</span>}
+                        {(use.get(f.key)?.overrides_on ?? 0) > 0 && <span className="text-good">{use.get(f.key)!.overrides_on} forced on</span>}
+                        {(use.get(f.key)?.overrides_off ?? 0) > 0 && <span className="text-warn">{use.get(f.key)!.overrides_off} forced off</span>}
+                      </p>
                     </td>
                     <td>
                       {isAdmin ? (
                         <ActionForm action={setFeatureGlobal} submit={f.enabled_globally ? 'On' : 'Off'} tone={f.enabled_globally ? 'primary' : 'danger'} compact
-                                    confirm={f.enabled_globally ? `Switch ${f.name} off for every user?` : undefined}>
+                                    confirm={f.enabled_globally ? `Switch ${f.name} off for every user? New ${f.name} entries will be refused until you switch it back on.` : undefined}>
                           <input type="hidden" name="key" value={f.key} />
                           <input type="hidden" name="enabled" value={String(!f.enabled_globally)} />
                         </ActionForm>

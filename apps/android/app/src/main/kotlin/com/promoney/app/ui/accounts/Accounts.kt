@@ -112,13 +112,17 @@ fun AccountFormScreen(back: () -> Unit) {
     var saving by remember { mutableStateOf(false) }
     var currencies by remember { mutableStateOf(listOf("PKR", "USD", "AED", "GBP", "EUR", "SAR", "CAD", "AUD", "INR")) }
     LaunchedEffect(Unit) { runCatching { r.ledger.currencies() }.getOrNull()?.let { l -> currencies = l.map { it.code } } }
+    // A credit card is a Credit cards feature: hide the type while the admin has it switched off.
+    val ent by r.entitlements.state.collectAsState()
+    val types = if (ent.enabled("credit_cards")) ACCOUNT_TYPES else ACCOUNT_TYPES - "credit_card"
+    LaunchedEffect(types) { if (type !in types) type = "bank_current" }
     val liability = type in setOf("credit_card", "loan", "other_liability")
     val minor = r.ledger.minorUnits(currency)
 
     ScreenScaffold("Add account", onBack = back) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             TextInput(name, { name = it }, "Account name", maxLength = 80)
-            Picker("Type", ACCOUNT_TYPES, type, ::pretty, { type = it })
+            Picker("Type", types, type, ::pretty, { type = it })
             Picker("Currency", currencies, currency, { it }, { currency = it })
             AmountField(opening, { opening = it }, currency, if (liability) "Amount currently owed" else "Current balance", minorUnits = minor)
             DateField(LocalDate.parse(openingDate), { openingDate = it.toString() }, "Balance as of")

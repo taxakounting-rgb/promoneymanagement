@@ -84,7 +84,7 @@ Functions live in `backend/supabase/functions/`; their contract is [`shared/api-
 3. Every pull request gets a preview deployment; merges to `main` deploy production. HSTS and security headers come from `apps/web/next.config.mjs`.
 
 ### 2.1 Admin panel (second Vercel project)
-1. In the Supabase SQL Editor, run `backend/supabase/setup/supabase-upgrade.sql` (adds schema version 2500).
+1. In the Supabase SQL Editor, run `backend/supabase/setup/supabase-upgrade.sql` (adds schema version 2600).
 2. Make your own ProMoney account the first owner:
    `select private.grant_platform_admin('you@example.com', 'owner');`
 3. Vercel → Add New → Project → the same repo → **Root Directory: `apps/admin`**.

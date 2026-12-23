@@ -17,14 +17,24 @@ export default async function Dashboard() {
   return (
     <>
       <PageHead title="Dashboard" sub="Live numbers from the database. Times are Pakistan time." />
+      {(st.maintenance_mode || !st.signups_open || st.features_off > 0) && (
+        <div role="status" className="flex flex-wrap gap-2">
+          {st.maintenance_mode && <Link href="/settings" className="badge-bad">Maintenance mode is on</Link>}
+          {!st.signups_open && <Link href="/settings" className="badge-warn">Sign-ups are closed</Link>}
+          {st.features_off > 0 && <Link href="/features" className="badge-warn">{st.features_off} feature{st.features_off === 1 ? '' : 's'} off for everyone</Link>}
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Users" value={st.users_total} hint={`${st.onboarded} finished setup`} href="/users" />
         <Stat label="New today" value={st.signups_today} hint={`${st.signups_7d} this week, ${st.signups_30d} in 30 days`} />
-        <Stat label="Active in 7 days" value={st.active_7d ?? '-'} hint="Signed in at least once" />
+        <Stat label="Active in 7 days" value={st.active_7d ?? '-'} hint={`${st.active_today} today, ${st.active_30d} in 30 days`} href="/users?filter=active7" />
+        <Stat label="Paying users" value={st.paying} hint="On a paid plan now" href="/revenue" />
         <Stat label="Plans ending soon" value={st.expiring_7d} hint="In the next 7 days" href="/subscriptions?filter=expiring" />
         <Stat label="Blocked" value={st.banned ?? '-'} href="/users?filter=banned" />
         <Stat label="Deletion scheduled" value={st.scheduled_deletion} href="/users?filter=deleting" />
+        <Stat label="Email not confirmed" value={st.unconfirmed} href="/users?filter=unconfirmed" />
+        <Stat label="Setup not finished" value={st.users_total - st.onboarded} href="/users?filter=not_onboarded" />
         <Stat label="Live announcements" value={st.open_announcements} href="/announcements" />
         <Stat label="Admins" value={st.admins} href="/admins" />
       </div>
@@ -65,7 +75,19 @@ export default async function Dashboard() {
               : <ul className="space-y-1">{st.revenue_this_month.map((r) => (
                   <li key={r.currency} className="num text-lg font-semibold text-fg">{money(r.amount, r.currency)}</li>
                 ))}</ul>}
-            <Link href="/payments" className="text-sm text-[#9DB8FF] hover:underline">All payments</Link>
+            <Link href="/revenue" className="text-sm text-[#9DB8FF] hover:underline">Revenue report</Link>
+          </Section>
+          <Section title="Newest users">
+            {st.recent_signups.length === 0 ? <p className="muted">No users yet.</p> : (
+              <ul className="space-y-2 text-sm">
+                {st.recent_signups.map((u) => (
+                  <li key={u.id} className="flex items-center justify-between gap-2">
+                    <Link href={`/users/${u.id}`} className="truncate text-fg2 hover:text-fg" title={u.email}>{u.name || u.email}</Link>
+                    <span className="num shrink-0 text-xs text-muted">{date(u.created_at)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </Section>
         </div>
       </div>
