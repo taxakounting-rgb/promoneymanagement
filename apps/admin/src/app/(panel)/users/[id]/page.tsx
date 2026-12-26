@@ -15,7 +15,7 @@ export const metadata = { title: 'User - ProMoney Admin' };
 export default async function UserPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
-  const me = (await whoami())!;
+  const meP = whoami();   // starts now, alongside the page data
   let u: UserDetail, plans: Plan[], features: Feature[];
   try {
     [u, plans, features] = await Promise.all([
@@ -29,6 +29,7 @@ export default async function UserPage({ params }: { params: Promise<{ id: strin
     return <ErrorBox message={errorText(msg)} />;
   }
 
+  const me = (await meP)!;
   const isAdmin = can(me.role, 'admin');
   const self = u.id === me.user_id;
   const blocked = isFuture(u.auth.banned_until);

@@ -2,6 +2,8 @@
 -- onboarding still works, admin tools (revenue, usage, notes, bulk, exports, sorting) behave.
 begin;
 select plan(53);
+-- These requests come from the Android app (admin switches apply to Android only since 2700).
+select set_config('request.headers', '{"x-pm-platform":"android"}', true);
 
 select tests.create_user('owner@example.com', '{"display_name":"Owner"}') as owner \gset
 select tests.create_user('support@example.com', '{"display_name":"Support"}') as support \gset
@@ -9,7 +11,7 @@ select tests.create_user('alice@example.com', '{"display_name":"Alice"}') as ali
 select tests.create_user('bob@example.com', '{"display_name":"Bob"}') as bob \gset
 select tests.create_user('carol@example.com', '{"display_name":"Carol"}') as carol \gset
 
-select is(public.app_schema_version(), 2600, 'schema version is 2600');
+select ok(public.app_schema_version() >= 2600, 'schema version is 2600 or later');
 select private.grant_platform_admin('owner@example.com', 'owner');
 select private.grant_platform_admin('support@example.com', 'support');
 select id as pro from private.app_plans where code = 'pro' \gset

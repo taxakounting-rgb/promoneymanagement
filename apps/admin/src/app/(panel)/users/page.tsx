@@ -21,7 +21,7 @@ export default async function UsersPage({ searchParams }: {
   searchParams: Promise<{ q?: string; plan?: string; filter?: string; sort?: string; offset?: string; deleted?: string }>;
 }) {
   const sp = await searchParams;
-  const me = (await whoami())!;
+  const meP = whoami();   // starts now, alongside the page data
   const offset = Math.max(0, Number.parseInt(sp.offset ?? '0', 10) || 0);
   const sort = SORTS.some(([v]) => v === sp.sort) ? sp.sort : undefined;
   let data: { total: number; rows: UserRow[] };
@@ -38,6 +38,7 @@ export default async function UsersPage({ searchParams }: {
   } catch (e) {
     return <ErrorBox message={errorText((e as Error).message)} />;
   }
+  const me = (await meP)!;
   const isAdmin = can(me.role, 'admin');
   const query = new URLSearchParams();
   Object.entries({ q: sp.q, plan: sp.plan, filter: sp.filter, sort }).forEach(([k, v]) => { if (v) query.set(k, v); });

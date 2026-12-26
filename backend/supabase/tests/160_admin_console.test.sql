@@ -160,7 +160,7 @@ select is((select count(*)::int from auth.users where id = :'alice'), 0, 'the ac
 
 -- Sign-ups can be closed.
 update private.app_settings set value = 'false'::jsonb where key = 'signups_open';
-select throws_ok($$ select tests.create_user('late@example.com') $$, '42501', 'signups_closed', 'closed sign-ups refuse new users');
+select throws_ok($$ select tests.create_user('late@example.com', '{"platform":"android"}') $$, '42501', 'signups_closed', 'closed sign-ups refuse new Android users');
 
 select * from finish();
 rollback;

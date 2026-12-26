@@ -39,6 +39,13 @@ class PlanningRepository @Inject constructor(private val remote: Remote, private
     suspend fun budgetTemplates() = remote.list<BudgetDto>("budgets") { eq("is_template", true) }
     suspend fun budget(id: String) = remote.one<BudgetDto>("budgets", id)
     suspend fun budgetCategories(budgetId: String) = remote.list<BudgetCategoryDto>("budget_categories") { eq("budget_id", budgetId) }
+    /** Category limits of every budget in one request (lists used to ask once per budget). */
+    suspend fun allBudgetCategories(): Map<String, List<BudgetCategoryDto>> = remote.list<BudgetCategoryDto>("budget_categories").groupBy { it.budgetId }
+    /** Every budget with its view, using two requests in all instead of one per budget. */
+    suspend fun budgetViews(today: LocalDate = LocalDate.now()): List<BudgetView> {
+        val (list, bcs) = kotlinx.coroutines.coroutineScope { val a = async { budgets() }; val b = async { allBudgetCategories() }; a.await() to b.await() }
+        return list.map { budgetView(it, today, lines = bcs[it.id] ?: emptyList()) }
+    }
 
     suspend fun createBudget(name: String, period: String, start: LocalDate, end: LocalDate?, currency: String, total: BigDecimal?,
                              rollover: Boolean, categoryLimits: Map<String, BigDecimal>, template: Boolean = false,
@@ -89,13 +96,13 @@ class PlanningRepository @Inject constructor(private val remote: Remote, private
      * [offset] moves to earlier (negative) or later periods. With rollover on, the unspent part of the
      * previous period (never an overspend) is added to each limit.
      */
-    suspend fun budgetView(b: BudgetDto, today: LocalDate = LocalDate.now(), offset: Long = 0): BudgetView {
+    suspend fun budgetView(b: BudgetDto, today: LocalDate = LocalDate.now(), offset: Long = 0, lines: List<BudgetCategoryDto>? = null): BudgetView {
         val kind = Budgets.Period.valueOf(b.period.uppercase())
         val start = LocalDate.parse(b.startDate); val end = b.endDate?.let(LocalDate::parse)
         val ref = Budgets.shift(kind, today, offset)
         val period = Budgets.currentPeriod(kind, start, ref, end)
         val cats = ledger.categoriesNow()
-        val bcs = budgetCategories(b.id)
+        val bcs = lines ?: budgetCategories(b.id)
         val trees = bcs.associate { it.categoryId to subtree(it.categoryId, cats) }
 
         suspend fun spentIn(p: Pair<LocalDate, LocalDate>): Pair<List<TxnEntity>, (Set<String>?) -> BigDecimal> {
@@ -306,6 +313,9 @@ class PlanningRepository @Inject constructor(private val remote: Remote, private
     suspend fun goals() = remote.list<SavingsGoalDto>("savings_goals", orderBy = "created_at")
     suspend fun goal(id: String) = remote.one<SavingsGoalDto>("savings_goals", id)
     suspend fun contributions(goalId: String) = remote.list<SavingsContributionDto>("savings_contributions", orderBy = "contribution_date", ascending = false) { eq("goal_id", goalId) }
+    /** Contributions of every goal in one request, grouped by goal (lists used to ask once per goal). */
+    suspend fun allContributions(): Map<String, List<SavingsContributionDto>> =
+        remote.list<SavingsContributionDto>("savings_contributions", orderBy = "contribution_date", ascending = false).groupBy { it.goalId }
 
     suspend fun createGoal(name: String, type: String, currency: String, target: BigDecimal, opening: BigDecimal, targetDate: LocalDate?,
                            monthly: BigDecimal?, linkedAccountId: String?): String {

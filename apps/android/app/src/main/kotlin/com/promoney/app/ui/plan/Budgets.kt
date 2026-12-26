@@ -1,7 +1,6 @@
 package com.promoney.app.ui.plan
 
 import com.promoney.app.ui.components.RowButton
-import com.promoney.app.data.parMap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -126,7 +125,7 @@ private fun StatusPill(s: Budgets.Status) {
 fun BudgetsScreen(back: () -> Unit, go: (String) -> Unit) {
     val r = repos()
     val toast = LocalToaster.current
-    val data = rememberLoad { r.planning.budgets().parMap { r.planning.budgetView(it) }.partition { it.budget.status == "active" } }
+    val data = rememberLoad { r.planning.budgetViews().partition { it.budget.status == "active" } }
     var showArchived by rememberSaveable { mutableStateOf(false) }
     ScreenScaffold("Budgets", onBack = back, onAdd = { go(R.BUDGET_NEW) }, addLabel = "New budget") { pad ->
         LoadContent(data.state, data.refresh, pad, data.refreshing) { (views, archived) ->

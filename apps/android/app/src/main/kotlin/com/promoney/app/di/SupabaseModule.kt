@@ -14,6 +14,8 @@ import io.github.jan.supabase.postgrest.Postgrest
 import io.github.jan.supabase.serializer.KotlinXSerializer
 import io.github.jan.supabase.storage.Storage
 import com.promoney.app.data.remote.AppJson
+import io.ktor.client.plugins.defaultRequest
+import io.ktor.client.request.header
 import javax.inject.Singleton
 
 @Module
@@ -38,5 +40,14 @@ object SupabaseModule {
             install(Postgrest)
             install(Storage)
             defaultSerializer = KotlinXSerializer(AppJson)
+            markAndroid()
         }
+}
+
+const val PLATFORM_HEADER = "x-pm-platform"
+
+/** Marks every request as coming from the Android app: admin switches (feature on/off) apply to Android only. */
+@OptIn(io.github.jan.supabase.annotations.SupabaseInternal::class)   // httpConfig is the only hook for a default header; library pinned in libs.versions.toml
+fun io.github.jan.supabase.SupabaseClientBuilder.markAndroid() {
+    httpConfig { defaultRequest { header(PLATFORM_HEADER, "android") } }
 }

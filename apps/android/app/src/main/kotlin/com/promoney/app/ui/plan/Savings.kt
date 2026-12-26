@@ -1,6 +1,6 @@
 package com.promoney.app.ui.plan
 
-import com.promoney.app.data.parMap
+import kotlinx.coroutines.async
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -73,7 +73,10 @@ data class GoalProgress(val goal: SavingsGoalDto, val saved: BigDecimal, val con
 @Composable
 fun SavingsScreen(back: () -> Unit, go: (String) -> Unit) {
     val r = repos()
-    val data = rememberLoad { r.planning.goals().filter { it.goalType != "emergency" }.parMap { g -> val cs = r.planning.contributions(g.id); GoalProgress(g, r.planning.goalBalance(g, cs), cs) } }
+    val data = rememberLoad {
+        val (goals, byGoal) = kotlinx.coroutines.coroutineScope { val a = async { r.planning.goals() }; val b = async { r.planning.allContributions() }; a.await() to b.await() }
+        goals.filter { it.goalType != "emergency" }.map { g -> val cs = byGoal[g.id] ?: emptyList(); GoalProgress(g, r.planning.goalBalance(g, cs), cs) }
+    }
     val toast = LocalToaster.current
     var showArchived by rememberSaveable { mutableStateOf(false) }
     ScreenScaffold("Savings goals", onBack = back, onAdd = { go(R.SAVINGS_NEW) }, addLabel = "New goal") { pad ->

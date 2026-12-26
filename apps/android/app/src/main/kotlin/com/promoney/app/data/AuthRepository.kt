@@ -30,7 +30,7 @@ class AuthRepository @Inject constructor(
             supabase.auth.signUpWith(Email, redirectUrl = REDIRECT_VERIFY) {
                 this.email = email
                 this.password = password
-                data = buildJsonObject { put("display_name", name) }   // read by on_auth_user_created
+                data = buildJsonObject { put("display_name", name); put("platform", "android") }   // read by on_auth_user_created; platform: sign-up switch applies to Android only
             }
         } catch (t: io.github.jan.supabase.exceptions.RestException) {
             // Closed in the admin panel after the check above: Supabase only says "Database error saving new user".

@@ -43,13 +43,14 @@ function Fields({ a, plans }: { a?: Announcement; plans: Plan[] }) {
 }
 
 export default async function AnnouncementsPage() {
-  const me = (await whoami())!;
+  const meP = whoami();   // starts now, alongside the page data
   let list: Announcement[], plans: Plan[];
   try {
     [list, plans] = await Promise.all([rpc<Announcement[]>('admin_list_announcements'), rpc<Plan[]>('admin_list_plans')]);
   } catch (e) {
     return <ErrorBox message={errorText((e as Error).message)} />;
   }
+  const me = (await meP)!;
   const isAdmin = can(me.role, 'admin');
   const live = (a: Announcement) => a.is_active && !isFuture(a.starts_at) && (!a.ends_at || isFuture(a.ends_at));
   return (

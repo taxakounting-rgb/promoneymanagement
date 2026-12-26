@@ -82,16 +82,15 @@ class ReportsRepository @Inject constructor(
         Kind.DEBTS -> Table(kind.title, listOf("Counterparty", "Direction", "Currency", "Principal", "Principal outstanding", "Interest outstanding", "Total outstanding", "Status"),
             planning.debtBalances().map { listOf(it.counterpartyName, it.direction, it.currencyCode, it.principal, it.principalOutstanding, it.interestOutstanding, it.totalOutstanding, it.status) })
         Kind.BUDGETS -> Table(kind.title, listOf("Budget", "Line", "Limit", "Spent", "Remaining", "% used"),
-            planning.budgets().filter { it.status == "active" }.flatMap { b ->
-                val v = planning.budgetView(b, p.to)
+            planning.budgetViews(p.to).filter { it.budget.status == "active" }.flatMap { v -> val b = v.budget
                 listOfNotNull(v.total?.let { listOf(b.name, "Total", it.limit, it.spent, it.remaining, it.percentUsed) }) +
                     v.lines.map { l -> listOf(b.name, l.name, l.status.limit, l.status.spent, l.status.remaining, l.status.percentUsed) }
             })
         Kind.SAVINGS -> Table(kind.title, listOf("Goal", "Currency", "Target", "Saved", "Target date", "Status"),
-            planning.goals().map { g -> listOf(g.name, g.currencyCode, g.targetAmount, planning.goalBalance(g, planning.contributions(g.id)), g.targetDate ?: "", g.status) })
+            planning.allContributions().let { byGoal -> planning.goals().map { g -> listOf(g.name, g.currencyCode, g.targetAmount, planning.goalBalance(g, byGoal[g.id] ?: emptyList()), g.targetDate ?: "", g.status) } })
         Kind.SUBSCRIPTIONS -> Table(kind.title, listOf("Service", "Currency", "Price", "Billing", "Per month", "Status"),
-            automation.subscriptions().map { s -> val rule = automation.rule(s.recurringRuleId)
-                listOf(s.name, s.currencyCode, s.amount, rule?.frequency ?: "", automation.monthlyEquivalent(s.amount, rule?.frequency ?: "monthly"), s.status) })
+            automation.rules().associateBy { it.id }.let { rules -> automation.subscriptions().map { s -> val rule = rules[s.recurringRuleId]
+                listOf(s.name, s.currencyCode, s.amount, rule?.frequency ?: "", automation.monthlyEquivalent(s.amount, rule?.frequency ?: "monthly"), s.status) } })
         Kind.FAMILY -> Table(kind.title, listOf("Household", "Date", "Description", "Currency", "Amount", "Split"),
             account.households().flatMap { h -> account.sharedExpenses(h.id).filter { LocalDate.parse(it.expenseDate) in p.from..p.to }
                 .map { listOf(h.name, it.expenseDate, it.description, it.currencyCode, it.amount, it.splitMethod) } })

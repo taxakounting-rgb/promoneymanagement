@@ -43,17 +43,18 @@ function SettingRow({ s, editable }: { s: Setting; editable: boolean }) {
 }
 
 export default async function SettingsPage() {
-  const me = (await whoami())!;
+  const meP = whoami();   // starts now, alongside the page data
   let settings: Setting[], versions: AppVersion[];
   try {
     [settings, versions] = await Promise.all([rpc<Setting[]>('admin_get_config'), rpc<AppVersion[]>('admin_list_app_versions')]);
   } catch (e) {
     return <ErrorBox message={errorText((e as Error).message)} />;
   }
+  const me = (await meP)!;
   const isAdmin = can(me.role, 'admin');
   return (
     <>
-      <PageHead title="App settings" sub="Changes reach the app the next time it opens or refreshes." />
+      <PageHead title="App settings" sub="These settings apply to the Android app only; the iOS and web apps are not affected. Changes reach the app the next time it opens or refreshes." />
       <Section title="App switches">
         {settings.map((s) => <SettingRow key={s.key} s={s} editable={isAdmin} />)}
       </Section>
