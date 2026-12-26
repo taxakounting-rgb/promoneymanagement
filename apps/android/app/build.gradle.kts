@@ -27,8 +27,8 @@ android {
         applicationId = "com.promoney.app"   // D-13: confirm before first Play release (cannot change later)
         minSdk = 26
         targetSdk = 35
-        versionCode = 19
-        versionName = "0.8.6"
+        versionCode = 22
+        versionName = "0.9.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "SUPABASE_URL", "\"${publicConfig("SUPABASE_URL", "https://example.supabase.co")}\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"${publicConfig("SUPABASE_ANON_KEY", "public-anon-key-not-set")}\"")

@@ -8,7 +8,7 @@ import { ErrorBox, PageHead } from '@/components/ui';
 export const metadata = { title: 'Features - ProMoney Admin' };
 
 export default async function FeaturesPage() {
-  const me = (await whoami())!;
+  const meP = whoami();   // starts now, alongside the page data
   let plans: Plan[], features: Feature[], usage: FeatureUsage[];
   try {
     [plans, features, usage] = await Promise.all([
@@ -17,6 +17,7 @@ export default async function FeaturesPage() {
   } catch (e) {
     return <ErrorBox message={errorText((e as Error).message)} />;
   }
+  const me = (await meP)!;
   const isAdmin = can(me.role, 'admin');
   const cats = [...new Set(features.map((f) => f.category))];
   const use = new Map(usage.map((x) => [x.key, x]));
@@ -27,7 +28,7 @@ export default async function FeaturesPage() {
       <PageHead title="Features"
                 sub="Switch a feature off for everyone, or choose which plans include it. A per-user override (on the user page) wins over both." />
       <div className="card space-y-1 text-sm text-fg2">
-        <p><span className="badge-good">Server</span> The database itself refuses new entries for this feature while it is off, in every app version.
+        <p><span className="badge-good">Server</span> The database refuses new entries from the Android app (0.9.2 or later) for this feature while it is off. The iOS and web apps are not affected.
           Existing entries stay and can still be opened, edited and deleted.</p>
         <p><span className="badge-muted">App</span> A screen or tool inside the app (reports, exports, receipt scan). App 0.9.1 or later hides it; older apps keep showing it.</p>
         {off > 0 && <p className="text-warn">{off} feature{off === 1 ? ' is' : 's are'} off for everyone right now.</p>}

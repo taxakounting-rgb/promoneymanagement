@@ -3,10 +3,18 @@
 A separate web panel for running ProMoney: users, plans and subscriptions, features, payments,
 announcements, app settings, admins and an activity log.
 
-> Database 2600 refuses new entries for 11 switched-off features (budgets, bills, subscriptions,
-> goals, emergency fund, debts, credit cards, EMI, committees, family) from any app version.
-> Android 0.9.1 also hides locked screens and shows announcements, maintenance mode and the plan.
-> Older apps (0.8.6) show a general error when a switched-off feature is refused.
+> Admin switches apply to the **Android app only**; the iOS and web apps are not affected.
+> Database 2700 refuses new entries from Android 0.9.2 or later for 11 switched-off features
+> (budgets, bills, subscriptions, goals, emergency fund, debts, credit cards, EMI, committees,
+> family), and closed sign-ups refuse new Android accounts. Android 0.9.1 and later also hide
+> locked screens and show announcements, maintenance mode and the plan. Older Android apps
+> (0.9.1 and before) do not mark their requests, so the database does not refuse them.
+>
+> Speed: the panel checks the sign-in locally when the Supabase project uses the newer
+> asymmetric JWT signing keys (Supabase → Project Settings → JWT Keys). With the older shared
+> secret it still asks Supabase Auth once per page. Put the Vercel project in the same region as
+> the Supabase project (Vercel → Settings → Functions → Function Region; for Supabase Mumbai
+> `ap-south-1` choose Mumbai `bom1`).
 
 ## How it is secured
 

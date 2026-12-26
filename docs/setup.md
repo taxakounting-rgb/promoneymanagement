@@ -84,12 +84,13 @@ Functions live in `backend/supabase/functions/`; their contract is [`shared/api-
 3. Every pull request gets a preview deployment; merges to `main` deploy production. HSTS and security headers come from `apps/web/next.config.mjs`.
 
 ### 2.1 Admin panel (second Vercel project)
-1. In the Supabase SQL Editor, run `backend/supabase/setup/supabase-upgrade.sql` (adds schema version 2600).
+1. In the Supabase SQL Editor, run `backend/supabase/setup/supabase-upgrade.sql` (adds schema version 2700).
 2. Make your own ProMoney account the first owner:
    `select private.grant_platform_admin('you@example.com', 'owner');`
 3. Vercel → Add New → Project → the same repo → **Root Directory: `apps/admin`**.
    Environment variables: `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` (the same public values as the web app). Never add the service-role key.
-4. Open the new URL, sign in with that account, and add other admins from **Admins**. Details: [apps/admin/README.md](../apps/admin/README.md).
+4. Speed: in Vercel → Settings → Functions, set the Function Region to the region of the Supabase project (Supabase Mumbai `ap-south-1` → Vercel Mumbai `bom1`). In Supabase → Project Settings → JWT Keys, use the asymmetric signing keys so the panel can check sign-ins without calling Supabase Auth on every page.
+5. Open the new URL, sign in with that account, and add other admins from **Admins**. Details: [apps/admin/README.md](../apps/admin/README.md).
 
 ## 3. Resend (email)
 1. resend.com → add and verify your sending domain (SPF + DKIM DNS records).

@@ -30,7 +30,7 @@ Personal finance platform: **Android (Kotlin + Jetpack Compose)** and **Web (Nex
 | 9 | Free-service setup guide | [docs/setup.md](docs/setup.md), [docs/scaling.md](docs/scaling.md) | review |
 | 10 | Web signup → onboarding → dashboard | [apps/web](apps/web) | ✅ typecheck, tests, build; browser E2E vs stubbed API |
 | 10b | Admin panel | [apps/admin](apps/admin) | ✅ typecheck, tests, build; browser E2E (46 checks) against a local database |
-| 11 | Android app (all modules) | [apps/android](apps/android) | ✅ builds (debug + minified release), lint 0 errors, `core` 49/49, app unit tests 33/33 (row-contract, sync-engine, family settle-up, debt schedule status, signup errors, entitlements) (v0.9.1) |
+| 11 | Android app (all modules) | [apps/android](apps/android) | ✅ builds (debug + minified release), lint 0 errors, `core` 49/49, app unit tests 35/35 (row-contract, sync-engine, family settle-up, debt schedule status, signup errors, entitlements, platform header) (v0.9.2) |
 | 12 | iOS signup + onboarding wizard | [apps/ios](apps/ios) | ⏸ paused (Android first); never compiled |
 | 13 | Offline sync state machine | [docs/architecture/sync-state-machine.md](docs/architecture/sync-state-machine.md) | server side ✅ tested |
 | 14 | Testing strategy + critical cases | [docs/testing/testing-strategy.md](docs/testing/testing-strategy.md) | — |

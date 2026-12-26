@@ -39,13 +39,14 @@ function PlanFields({ p }: { p?: Plan }) {
 }
 
 export default async function PlansPage() {
-  const me = (await whoami())!;
+  const meP = whoami();   // starts now, alongside the page data
   let plans: Plan[], features: Feature[];
   try {
     [plans, features] = await Promise.all([rpc<Plan[]>('admin_list_plans'), rpc<Feature[]>('admin_list_features')]);
   } catch (e) {
     return <ErrorBox message={errorText((e as Error).message)} />;
   }
+  const me = (await meP)!;
   const isAdmin = can(me.role, 'admin');
   return (
     <>

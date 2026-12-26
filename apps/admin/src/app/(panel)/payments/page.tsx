@@ -10,7 +10,7 @@ const LIMIT = 100;
 
 export default async function PaymentsPage({ searchParams }: { searchParams: Promise<{ q?: string; offset?: string }> }) {
   const sp = await searchParams;
-  const me = (await whoami())!;
+  const meP = whoami();   // starts now, alongside the page data
   const offset = Math.max(0, Number.parseInt(sp.offset ?? '0', 10) || 0);
   let data: { totals: { currency: string; amount: string }[]; rows: Payment[] };
   try {
@@ -18,6 +18,7 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
   } catch (e) {
     return <ErrorBox message={errorText((e as Error).message)} />;
   }
+  const me = (await meP)!;
   const isAdmin = can(me.role, 'admin');
   // The function does not return a count, so "next" shows whenever a full page came back.
   const total = offset + data.rows.length + (data.rows.length === LIMIT ? 1 : 0);

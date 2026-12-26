@@ -27,7 +27,11 @@ export async function middleware(request: NextRequest) {
       },
     },
   });
-  const { data: { user } } = await supabase.auth.getUser();
+  // getClaims checks the token signature locally when the project uses asymmetric JWT keys (no call to
+  // Supabase Auth on every page), and falls back to asking Supabase Auth for the older shared-secret keys.
+  // Admin data itself is always checked again by the database (require_admin).
+  const { data } = await supabase.auth.getClaims();
+  const user = data?.claims?.sub ? data.claims : null;
   const path = request.nextUrl.pathname;
   if (!user && path !== '/login') {
     const to = request.nextUrl.clone();

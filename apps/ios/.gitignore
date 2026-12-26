@@ -1,0 +1,10 @@
+*.xcodeproj/
+*.xcworkspace/
+!ProMoneyCore/.swiftpm
+xcuserdata/
+DerivedData/
+.build/
+Config/Secrets.xcconfig
+*.p12
+*.mobileprovision
+ProMoney/Resources/Info.plist

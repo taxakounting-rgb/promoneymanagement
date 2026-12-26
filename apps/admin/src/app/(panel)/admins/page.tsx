@@ -14,13 +14,14 @@ const ROLES: [string, string][] = [
 ];
 
 export default async function AdminsPage() {
-  const me = (await whoami())!;
+  const meP = whoami();   // starts now, alongside the page data
   let admins: AdminRow[];
   try {
     admins = await rpc<AdminRow[]>('admin_list_admins');
   } catch (e) {
     return <ErrorBox message={errorText((e as Error).message)} />;
   }
+  const me = (await meP)!;
   const isOwner = can(me.role, 'owner');
   return (
     <>
